@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.config import settings
+from app.core.secrets import firecrawl_key
 from app.stays.alexandria import Caller, StaysNotConfigured, alexandria_caller
 from app.stays.export import to_html, to_xlsx
 from app.stays.jobs import Job, JobStore
@@ -28,7 +29,7 @@ def get_schedules() -> ScheduleStore:
 
 def make_caller() -> Caller | None:
     try:
-        return alexandria_caller(settings.firecrawl_api_key)
+        return alexandria_caller(firecrawl_key())
     except StaysNotConfigured:
         return None
 
@@ -36,7 +37,7 @@ def make_caller() -> Caller | None:
 def get_caller() -> Caller:
     call = make_caller()
     if call is None:
-        raise HTTPException(status_code=503, detail="Stay collection is not configured: set FIRECRAWL_API_KEY")
+        raise HTTPException(status_code=503, detail="Stay collection is not configured: add a Firecrawl key on the settings page or set FIRECRAWL_API_KEY")
     return call
 
 

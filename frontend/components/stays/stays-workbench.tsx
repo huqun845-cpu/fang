@@ -1,5 +1,6 @@
 'use client';
 import {useEffect, useMemo, useState} from 'react';
+import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, ChevronLeft, ChevronRight, Download, Repeat, Train, Trash2} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
@@ -90,7 +91,7 @@ export function StaysWorkbench() {
         <h1>Short stays near the rail</h1>
         <p>Collects every whole-home listing in Kuala Lumpur from Booking.com, Airbnb and Agoda at once, with photos, prices for each check-out date and the walk to the nearest LRT, MRT or Monorail station.</p>
       </div>
-      <Badge tone="blue">BOOKING · AIRBNB · AGODA</Badge>
+      <Link className="btn btn-ghost" href="/stays/settings">Settings · API key</Link>
     </div>
 
     <Card className="stays-form">
@@ -115,7 +116,7 @@ export function StaysWorkbench() {
           <span className="stays-hint">About {estimate} provider calls per run (capped at {maxCalls}).{repeat ? ' The first run starts within a minute; repeats stop once check-in has passed.' : ''}</span>
           <button className="btn" type="submit" disabled={!!formError || start.isPending}>{start.isPending ? 'Starting…' : repeat ? 'Save and start' : 'Collect now'}</button>
         </div>
-        {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}</p>}
+        {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">add your Firecrawl key</Link></>}</p>}
       </form>
     </Card>
 
@@ -154,7 +155,7 @@ export function StaysWorkbench() {
             <button className="chip" disabled={(page + 1) * PAGE >= results.data.total} onClick={() => setPage(page + 1)}>Next</button>
           </div>}
         </>}
-        {!job && <Card><EmptyState title={jobs.isError ? 'Stay service unavailable' : 'No collection yet'} detail={jobs.isError ? 'Check that the backend is running and FIRECRAWL_API_KEY is set.' : 'Pick your dates above and start a collection.'}/></Card>}
+        {!job && <Card><EmptyState title={jobs.isError ? 'Stay service unavailable' : 'No collection yet'} detail={jobs.isError ? 'Check that the backend is running, then add your Firecrawl key under Settings.' : 'Pick your dates above and start a collection.'}/></Card>}
       </section>
 
       <aside className="stays-side">

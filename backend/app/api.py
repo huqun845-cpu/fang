@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.collector.service import CollectorNotConfigured, Fetcher, firecrawl_fetcher, run_search
 from app.collector.sites import SearchCriteria
-from app.core.config import settings
+from app.core.secrets import firecrawl_key
 from app.db import get_db
 from app.models import Approval, AuditEvent, BookingIntent, Listing, Quote, Unit
 from app.schemas import ApprovalCreate, BookingIntentCreate, ListingCreate, ListingRead, QuoteCreate
@@ -21,7 +21,7 @@ def health():
 
 def get_fetcher() -> Fetcher:
     try:
-        return firecrawl_fetcher(settings.firecrawl_api_key)
+        return firecrawl_fetcher(firecrawl_key())
     except CollectorNotConfigured as exc:
         raise HTTPException(status_code=503, detail="Live search is not configured: set FIRECRAWL_API_KEY") from exc
 

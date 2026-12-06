@@ -10,6 +10,8 @@ class Settings(BaseSettings):
     firecrawl_api_key: str = ""
     stays_data_dir: str = "./data/stays"
     stays_scheduler: bool = True
+    secrets_file: str = "./data/secrets.json"
+    admin_password: str = ""
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

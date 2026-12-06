@@ -71,6 +71,11 @@ platforms are read through Firecrawl's data providers); without it the endpoints
 - **Kept on disk.** Each run is saved to `STAYS_DATA_DIR` (default `./data/stays`) and can be
   filtered and exported later without collecting again.
 
+**Key.** Open `/stays/settings`, paste the Firecrawl key and choose an admin password (first
+time) — the key is checked with Firecrawl, saved to `SECRETS_FILE` (default
+`./data/secrets.json`, mode 600) and never returned by the API. A saved key overrides
+`FIRECRAWL_API_KEY`. Set `ADMIN_PASSWORD` on the server to fix the admin password instead.
+
 API (all under `/api/v1/stays`):
 
 | Method | Path | What it does |

@@ -11,7 +11,7 @@ import json
 from datetime import date, timedelta
 from pathlib import Path
 
-from app.core.config import settings
+from app.core.secrets import firecrawl_key
 from app.stays.alexandria import alexandria_caller
 from app.stays.export import to_html, to_xlsx
 from app.stays.jobs import JobProgress, collect
@@ -41,7 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     q = StayQuery(check_in=check_in, check_outs=outs, bedrooms=a.bedrooms, platforms=a.platforms,
                   max_calls=a.max_calls, agoda_max_pages=a.agoda_max_pages)
     progress = JobProgress()
-    stays = asyncio.run(collect(q, alexandria_caller(settings.firecrawl_api_key), progress))
+    stays = asyncio.run(collect(q, alexandria_caller(firecrawl_key()), progress))
     for line in progress.log:
         print(line)
     if a.max_station_m is not None:
