@@ -3,21 +3,22 @@ import {useEffect, useMemo, useState} from 'react';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   BedDouble, Car, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Footprints, Heart, ImageOff,
-  MapPin, MessageCircle, Navigation, Phone, Star, Train, X,
+  Bell, MapPin, MessageCircle, Navigation, Phone, Search, Star, Train, X,
 } from 'lucide-react';
+import {AlertsCard, CollectionCard, StayAnswerCards} from '@/components/homes/ask-box';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {featureLabel, furnishingLabel} from '@/lib/i18n';
 import {CITY_OPTIONS} from '@/lib/search/criteria';
-import {safeUrl, type HomeItem} from '@/lib/homes/types';
+import {EXAMPLES, safeUrl, type AskResult, type HomeItem} from '@/lib/homes/types';
 import {
   CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
   moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
 } from '@/lib/viewing';
 
 type Deal = 'rent' | 'buy';
-type Tab = 'list' | 'route' | 'map' | 'ask';
-const TABS: [Tab, string][] = [['list', '1. 地铁周边房源'], ['route', '2. 收藏与看房路线'], ['map', '3. 谷歌地图与导航'], ['ask', '4. WhatsApp 问询台']];
+type Tab = 'list' | 'route' | 'map' | 'ask' | 'alerts';
+const TABS: [Tab, string][] = [['list', '1. 找房结果'], ['route', '2. 收藏与看房路线'], ['map', '3. 谷歌地图与导航'], ['ask', '4. WhatsApp 问询台'], ['alerts', '5. 提醒与采集']];
 const rm = (n?: number | null) => (n == null ? '—' : `RM ${Math.round(n).toLocaleString('en-MY')}`);
 const km = (m: number) => (m < 1000 ? `${m} 米` : `${(m / 1000).toFixed(1)} 公里`);
 
@@ -38,6 +39,8 @@ export function ViewingDesk() {
   const [detail, setDetail] = useState<HomeItem | null>(null);
   const [mapItem, setMapItem] = useState<HomeItem | null>(null);
   const [chat, setChat] = useState<Chat | null>(null);
+  const [text, setText] = useState('');
+  const [askQ, setAskQ] = useState('');
 
   const params = new URLSearchParams({city, deal, sort, limit: '60'});
   if (bedrooms) params.set('bedrooms', bedrooms);
@@ -50,6 +53,17 @@ export function ViewingDesk() {
     queryKey: ['viewing-listings', params.toString()],
     queryFn: () => apiFetch<{total: number; items: HomeItem[]}>(`/api/v1/homes/listings?${params}`),
   });
+  const answer = useQuery({
+    queryKey: ['ask', askQ], enabled: !!askQ,
+    queryFn: () => apiFetch<AskResult>(`/api/v1/ask?${new URLSearchParams({q: askQ, limit: '60'})}`),
+  });
+  const watch = useMutation({
+    mutationFn: () => apiFetch('/api/v1/homes/watches', {method: 'POST', body: JSON.stringify({q: askQ})}),
+    onSuccess: () => qc.invalidateQueries({queryKey: ['home-alerts']}),
+  });
+  const ask = (value: string) => { const v = value.trim(); setText(v); setAskQ(v); setTab('list'); watch.reset(); };
+  const r = askQ ? answer.data : undefined;
+  const shownDeal: Deal = r && r.parsed.deal !== 'stay' ? r.parsed.deal : deal;
   const favs = useQuery({queryKey: ['favorites'], queryFn: () => apiFetch<Favorite[]>('/api/v1/homes/favorites')});
   const favByUrl = useMemo(() => new Map((favs.data ?? []).map(f => [f.listing?.url ?? f.key, f])), [favs.data]);
   const isFav = (item: HomeItem) => (item.key && (favs.data ?? []).some(f => f.key === item.key)) || favByUrl.has(item.url);
@@ -66,18 +80,29 @@ export function ViewingDesk() {
     const f = (favs.data ?? []).find(x => x.key === item.key || x.listing?.url === item.url);
     if (f) remove.mutate(f.id); else add.mutate(item.url);
   };
-  const openChat = (item: HomeItem, ids?: string[]) => setChat({item, text: inquiryMessage(item, ids ?? suggestedQuestions(item), deal)});
+  const openChat = (item: HomeItem, ids?: string[]) => setChat({item, text: inquiryMessage(item, ids ?? suggestedQuestions(item), shownDeal)});
   const showMap = (item: HomeItem) => { setMapItem(item); setTab('map'); setDetail(null); };
 
   const savedCount = favs.data?.length ?? 0;
   return <main className="public-content stays-page vw-page">
     <div className="page-title">
       <div>
-        <h1>地铁房 · 实拍看房指挥台</h1>
-        <p>从已采集的房源里挑地铁周边、有实拍图的房子，收藏后自动排出顺路看房路线，生成问房东的 WhatsApp 话术，现场打分记笔记。</p>
+        <h1>一句话找房 · 看房指挥台</h1>
+        <p>用中文说你要什么，秒出已采集好的房源；挑中的收藏起来，自动排顺路看房路线、生成问房东的 WhatsApp 话术，现场打分记笔记。</p>
       </div>
       <Badge tone="blue">已收藏 {savedCount} 套</Badge>
     </div>
+
+    <Card className="stays-form vw-ask">
+      <form className="ask-form" onSubmit={e => { e.preventDefault(); ask(text); }}>
+        <input aria-label="问题" className="ask-input" value={text} onChange={e => setText(e.target.value)}
+          placeholder="比如：吉隆坡两房2500以内近地铁" autoFocus/>
+        <button className="btn" type="submit"><Search size={15}/> 问</button>
+      </form>
+      <div className="chip-row ask-examples">
+        {EXAMPLES.map(x => <button type="button" key={x} className="chip" onClick={() => ask(x)}>{x}</button>)}
+      </div>
+    </Card>
 
     <nav className="vw-tabs" aria-label="看房步骤">
       {TABS.map(([key, label]) => <button key={key} className={`vw-tab ${tab === key ? 'on' : ''}`} onClick={() => setTab(key)}>
@@ -85,7 +110,28 @@ export function ViewingDesk() {
       </button>)}
     </nav>
 
-    {tab === 'list' && <>
+    {tab === 'list' && askQ && <>
+      {answer.isFetching && <p className="stays-hint">查询中…</p>}
+      {answer.error && <p className="stays-error">{(answer.error as Error).message}</p>}
+      {r && <Card className="ask-answer">
+        <div className="ask-understood"><Badge tone="blue">理解为</Badge> {r.understood} <span className="stays-hint">· {r.took_ms} 毫秒</span></div>
+        <p className="ask-text">{r.answer}</p>
+        <div className="stays-form-row">
+          {r.parsed.deal !== 'stay' && <button className="btn btn-ghost" type="button" disabled={watch.isPending || watch.isSuccess} onClick={() => watch.mutate()}>
+            <Bell size={14}/> {watch.isSuccess ? '已设提醒：有新房源或降价会推 Telegram' : '有新房源或降价时提醒我'}
+          </button>}
+          <button className="btn btn-ghost" type="button" onClick={() => { setAskQ(''); setText(''); }}>清除提问，改用筛选</button>
+          {watch.error && <span className="stays-error">{(watch.error as Error).message}</span>}
+        </div>
+      </Card>}
+      {r && r.parsed.deal === 'stay' && <StayAnswerCards items={r.items}/>}
+      {r && r.parsed.deal !== 'stay' && <div className="stays-grid">
+        {r.items.map(item => <ListingCard key={item.url} item={item} deal={r.parsed.deal as Deal} saved={!!isFav(item)}
+          onSave={() => toggleFav(item)} onOpen={() => setDetail(item)} onChat={() => openChat(item)} onMap={() => showMap(item)}/>)}
+      </div>}
+    </>}
+
+    {tab === 'list' && !askQ && <>
       <Card className="stays-form">
         <div className="vw-filters">
           <div className="field"><label htmlFor="vc">城市</label>
@@ -118,14 +164,16 @@ export function ViewingDesk() {
       {listings.data && !listings.data.items.length && <Card><EmptyState title="没有符合条件的房源" detail="试试放宽离地铁距离、取消“只看有实拍图”，或提高预算。实拍图和地铁距离来自房源详情页，采集几轮后会越来越多。"/></Card>}
     </>}
 
-    {tab === 'route' && <RoutePanel favs={favs.data ?? []} deal={deal} onUpdate={b => update.mutate(b)} onRemove={id => remove.mutate(id)}
+    {tab === 'alerts' && <div className="vw-two"><AlertsCard/><CollectionCard/></div>}
+
+    {tab === 'route' && <RoutePanel favs={favs.data ?? []} deal={shownDeal} onUpdate={b => update.mutate(b)} onRemove={id => remove.mutate(id)}
       onOpen={setDetail} onChat={openChat} onMap={showMap} onGoList={() => setTab('list')}/>}
 
     {tab === 'map' && <MapPanel favs={favs.data ?? []} list={listings.data?.items ?? []} item={mapItem} setItem={setMapItem}/>}
 
-    {tab === 'ask' && <AskPanel favs={favs.data ?? []} deal={deal} onChat={openChat} onGoList={() => setTab('list')}/>}
+    {tab === 'ask' && <AskPanel favs={favs.data ?? []} deal={shownDeal} onChat={openChat} onGoList={() => setTab('list')}/>}
 
-    {detail && <DetailDrawer item={detail} deal={deal} saved={!!isFav(detail)} onClose={() => setDetail(null)}
+    {detail && <DetailDrawer item={detail} deal={shownDeal} saved={!!isFav(detail)} onClose={() => setDetail(null)}
       onSave={() => toggleFav(detail)} onChat={() => openChat(detail)} onMap={() => showMap(detail)}/>}
 
     <ChatWidget chat={chat} setChat={setChat}/>
