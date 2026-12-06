@@ -53,6 +53,45 @@ Run tests: `pytest`
 - Results are discovered listings, not verified availability. Prices are as shown on the portal (monthly rent or asking price in RM).
 - Source policy: this reads public pages. Before commercial use, confirm each portal's terms or move to an authorized feed, as ARCHITECTURE.md requires for supplier adapters.
 
+## Short-stay collection (Booking.com, Airbnb, Agoda)
+
+Collects every whole-home short stay in Kuala Lumpur from all three platforms in one run, for one
+or more check-out dates, and stores every field and photo. Needs `FIRECRAWL_API_KEY` (the
+platforms are read through Firecrawl's data providers); without it the endpoints return 503.
+
+- **Whole area, not one page.** Booking is paged in both price directions past its 1,000-result
+  cap, once per bedroom count; Airbnb's map is split into tiles until each tile fits in its 15
+  pages; Agoda is paged up to `agoda_max_pages`.
+- **One row per listing.** Prices for each check-out date sit on the same row; the nearest LRT,
+  MRT or Monorail station and the walk are added (`backend/app/stays/data/rail_stations.txt`,
+  from the Rapid KL GTFS feed); listings on different platforms in the same building with the
+  same bedroom count are grouped and the cheapest is marked.
+- **Budget.** `max_calls` caps provider calls per run (each call is billed by Firecrawl). A run
+  that hits the cap keeps what it found and says so in its log.
+- **Kept on disk.** Each run is saved to `STAYS_DATA_DIR` (default `./data/stays`) and can be
+  filtered and exported later without collecting again.
+
+API (all under `/api/v1/stays`):
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| POST | `/jobs` | Start a run: `{"check_in":"2026-12-08","check_outs":["2026-12-11","2026-12-12"],"bedrooms":[2,3,4]}` |
+| GET | `/jobs`, `/jobs/{id}` | Runs and live progress |
+| GET | `/jobs/{id}/stays` | Filtered results: `bedrooms`, `max_station_m`, `max_per_night`, `platform`, `check_out`, `cheapest_only`, `sort` |
+| GET | `/jobs/{id}/export.xlsx`, `/export.html` | Excel with photos, or a standalone photo page, same filters |
+| POST/GET/DELETE | `/schedules` | Repeating runs, fixed dates or rolling (`days_ahead` + `nights`), every N hours |
+
+Repeating runs are started by the API process itself (set `STAYS_SCHEDULER=false` to turn this
+off). Without a server, run it from cron or Windows Task Scheduler:
+
+```bash
+cd backend && python -m app.stays.cli --check-in 2026-12-08 \
+  --check-out 2026-12-11 --check-out 2026-12-12 --bedrooms 2 3 4 --max-station-m 800 --out ../out
+# or rolling: --days-ahead 1 --nights 3 --nights 4
+```
+
+The frontend page is `/stays`.
+
 ## Frontend
 
 `frontend/` is the Next.js 15 UI (UI01 to UI12). The public search page at `/search` calls the live search above through the `/api/backend/*` proxy.

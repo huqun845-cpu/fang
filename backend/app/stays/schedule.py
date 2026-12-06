@@ -1,0 +1,126 @@
+"""Saved collections that re-run on their own, so prices stay current without anyone asking."""
+import asyncio
+import json
+import logging
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+from pydantic import BaseModel, Field, model_validator
+
+from app.stays.alexandria import Caller
+from app.stays.jobs import JobStore
+from app.stays.models import PLATFORMS, Platform, StayQuery
+
+log = logging.getLogger(__name__)
+KL_OFFSET = timedelta(hours=8)
+
+
+class ScheduleCreate(BaseModel):
+    """Either fixed dates (check_in + check_outs) or rolling ones (days_ahead + nights)."""
+    name: str = Field(default="", max_length=80)
+    every_hours: int = Field(default=24, ge=1, le=24 * 7)
+    area: str = "kuala-lumpur"
+    check_in: date | None = None
+    check_outs: list[date] = Field(default_factory=list, max_length=4)
+    days_ahead: int | None = Field(default=None, ge=0, le=180)
+    nights: list[int] = Field(default_factory=list, max_length=4)
+    bedrooms: list[int] = Field(default_factory=lambda: [2, 3, 4])
+    platforms: list[Platform] = Field(default_factory=lambda: list(PLATFORMS))
+    max_calls: int = Field(default=400, ge=1, le=3000)
+    agoda_max_pages: int = Field(default=20, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def _mode(self):
+        fixed = self.check_in is not None and bool(self.check_outs)
+        rolling = self.days_ahead is not None and bool(self.nights)
+        if fixed == rolling:
+            raise ValueError("give either check_in and check_outs, or days_ahead and nights")
+        self.query_for(today_kl())  # validates the dates
+        return self
+
+    def query_for(self, today: date) -> StayQuery:
+        if self.check_in is not None:
+            check_in, outs = self.check_in, self.check_outs
+        else:
+            check_in = today + timedelta(days=self.days_ahead or 0)
+            outs = [check_in + timedelta(days=n) for n in self.nights]
+        return StayQuery(area=self.area, check_in=check_in, check_outs=outs, bedrooms=self.bedrooms,
+                         platforms=self.platforms, max_calls=self.max_calls,
+                         agoda_max_pages=self.agoda_max_pages)
+
+
+class Schedule(ScheduleCreate):
+    id: str
+    active: bool = True
+    created_at: datetime
+    last_run_at: datetime | None = None
+    last_job_id: str = ""
+    job_ids: list[str] = Field(default_factory=list)
+
+    def due(self, now: datetime) -> bool:
+        if not self.active:
+            return False
+        if self.check_in is not None and self.check_in < today_kl(now):
+            return False   # the stay has started; nothing left to price
+        return self.last_run_at is None or now - self.last_run_at >= timedelta(hours=self.every_hours)
+
+
+def today_kl(now: datetime | None = None) -> date:
+    return ((now or datetime.now(UTC)) + KL_OFFSET).date()
+
+
+class ScheduleStore:
+    def __init__(self, root: Path):
+        self.path = root / "schedules.json"
+        self.items: dict[str, Schedule] = {}
+        if self.path.exists():
+            for raw in json.loads(self.path.read_text(encoding="utf-8")):
+                s = Schedule.model_validate(raw)
+                self.items[s.id] = s
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = [s.model_dump(mode="json") for s in self.items.values()]
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def add(self, body: ScheduleCreate) -> Schedule:
+        s = Schedule(**body.model_dump(), id=uuid.uuid4().hex[:10], created_at=datetime.now(UTC))
+        self.items[s.id] = s
+        self.save()
+        return s
+
+    def remove(self, schedule_id: str) -> bool:
+        if self.items.pop(schedule_id, None) is None:
+            return False
+        self.save()
+        return True
+
+    def run_due(self, jobs: JobStore, call: Caller, now: datetime | None = None) -> list[str]:
+        now = now or datetime.now(UTC)
+        started = []
+        for s in self.items.values():
+            if not s.due(now):
+                continue
+            job = jobs.start(s.query_for(today_kl(now)), call)
+            s.last_run_at, s.last_job_id = now, job.id
+            s.job_ids = (s.job_ids + [job.id])[-30:]
+            started.append(job.id)
+        if started:
+            self.save()
+        return started
+
+
+async def scheduler_loop(store: ScheduleStore, jobs: JobStore, call_factory, every_s: int = 60):
+    """Check once a minute for schedules that are due. call_factory returns a Caller or None."""
+    while True:
+        try:
+            call = call_factory()
+            if call is not None:
+                for job_id in store.run_due(jobs, call):
+                    log.info("scheduled stay collection started: %s", job_id)
+        except Exception:  # keep the loop alive whatever one run does
+            log.exception("stay scheduler tick failed")
+        await asyncio.sleep(every_s)

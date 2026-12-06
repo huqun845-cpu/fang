@@ -1,0 +1,141 @@
+"""HTTP API for whole-area short-stay collection."""
+from functools import lru_cache
+from pathlib import Path
+from typing import Annotated, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+
+from app.core.config import settings
+from app.stays.alexandria import Caller, StaysNotConfigured, alexandria_caller
+from app.stays.export import to_html, to_xlsx
+from app.stays.jobs import Job, JobStore
+from app.stays.merge import filter_stays
+from app.stays.models import AREAS, Stay, StayQuery
+from app.stays.schedule import Schedule, ScheduleCreate, ScheduleStore
+
+router = APIRouter(prefix="/stays", tags=["stays"])
+
+
+@lru_cache
+def get_jobs() -> JobStore:
+    return JobStore(Path(settings.stays_data_dir))
+
+
+@lru_cache
+def get_schedules() -> ScheduleStore:
+    return ScheduleStore(Path(settings.stays_data_dir))
+
+
+def make_caller() -> Caller | None:
+    try:
+        return alexandria_caller(settings.firecrawl_api_key)
+    except StaysNotConfigured:
+        return None
+
+
+def get_caller() -> Caller:
+    call = make_caller()
+    if call is None:
+        raise HTTPException(status_code=503, detail="Stay collection is not configured: set FIRECRAWL_API_KEY")
+    return call
+
+
+Jobs = Annotated[JobStore, Depends(get_jobs)]
+Schedules = Annotated[ScheduleStore, Depends(get_schedules)]
+
+
+@router.get("/areas")
+def list_areas():
+    return [{"key": a.key, "label": a.label} for a in AREAS.values()]
+
+
+@router.post("/jobs", response_model=Job, status_code=status.HTTP_202_ACCEPTED)
+async def start_job(query: StayQuery, jobs: Jobs, call: Annotated[Caller, Depends(get_caller)]):
+    """Start collecting every whole-home stay on the chosen platforms. Poll the job for progress."""
+    return jobs.start(query, call)
+
+
+@router.get("/jobs", response_model=list[Job])
+def list_jobs(jobs: Jobs, limit: int = Query(20, ge=1, le=100)):
+    return jobs.list(limit)
+
+
+def _job(jobs: JobStore, job_id: str) -> Job:
+    job = jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+@router.get("/jobs/{job_id}", response_model=Job)
+def get_job(job_id: str, jobs: Jobs):
+    return _job(jobs, job_id)
+
+
+class StayFilters:
+    def __init__(self,
+                 bedrooms: Annotated[list[int] | None, Query()] = None,
+                 max_station_m: int | None = Query(800, ge=0),
+                 max_per_night: float | None = Query(None, ge=0),
+                 min_rating: float | None = Query(None, ge=0, le=10),
+                 platform: Annotated[list[str] | None, Query()] = None,
+                 check_out: str | None = None,
+                 cheapest_only: bool = False,
+                 sort: Literal["price", "price_desc", "distance", "rating", "value"] = "price"):
+        self.kw = {"bedrooms": bedrooms, "max_station_m": max_station_m, "max_per_night": max_per_night,
+                       "min_rating": min_rating, "platforms": platform, "check_out": check_out,
+                       "cheapest_only": cheapest_only, "sort": sort}
+
+    def apply(self, stays: list[Stay]) -> list[Stay]:
+        return filter_stays(stays, **self.kw)
+
+
+Filters = Annotated[StayFilters, Depends()]
+
+
+@router.get("/jobs/{job_id}/stays")
+def job_stays(job_id: str, jobs: Jobs, filters: Filters,
+              limit: int = Query(60, ge=1, le=500), offset: int = Query(0, ge=0)):
+    job = _job(jobs, job_id)
+    items = filters.apply(jobs.stays(job_id))
+    return {"job": job, "total": len(items), "items": items[offset:offset + limit]}
+
+
+def _dates(job: Job) -> tuple[list[str], str]:
+    return [c.isoformat() for c in job.query.check_outs], job.query.check_in.isoformat()
+
+
+@router.get("/jobs/{job_id}/export.xlsx")
+def export_xlsx(job_id: str, jobs: Jobs, filters: Filters):
+    job = _job(jobs, job_id)
+    outs, check_in = _dates(job)
+    body = to_xlsx(filters.apply(jobs.stays(job_id)), outs, check_in)
+    return Response(body, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="stays-{check_in}-{job_id}.xlsx"'})
+
+
+@router.get("/jobs/{job_id}/export.html")
+def export_html(job_id: str, jobs: Jobs, filters: Filters):
+    job = _job(jobs, job_id)
+    outs, check_in = _dates(job)
+    body = to_html(filters.apply(jobs.stays(job_id)), outs, check_in)
+    return Response(body, media_type="text/html; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="stays-{check_in}-{job_id}.html"'})
+
+
+@router.get("/schedules", response_model=list[Schedule])
+def list_schedules(schedules: Schedules):
+    return list(schedules.items.values())
+
+
+@router.post("/schedules", response_model=Schedule, status_code=status.HTTP_201_CREATED)
+def add_schedule(body: ScheduleCreate, schedules: Schedules):
+    """Save a collection that re-runs every N hours. The first run starts within a minute."""
+    return schedules.add(body)
+
+
+@router.delete("/schedules/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_schedule(schedule_id: str, schedules: Schedules):
+    if not schedules.remove(schedule_id):
+        raise HTTPException(status_code=404, detail="Schedule not found")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

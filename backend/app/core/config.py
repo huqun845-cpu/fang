@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./klstay.db"
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
     firecrawl_api_key: str = ""
+    stays_data_dir: str = "./data/stays"
+    stays_scheduler: bool = True
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property
