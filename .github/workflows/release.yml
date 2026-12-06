@@ -18,7 +18,7 @@ jobs:
         with:
           name: kl-stay-finder-ai-source
           path: dist/kl-stay-finder-ai-source.zip
-  windows-api:
+  windows-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,8 +28,14 @@ jobs:
       - name: Build API executable
         shell: pwsh
         run: ./scripts/build_windows.ps1
-      - name: Upload Windows API bundle
-        uses: actions/upload-artifact@v4
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+      - name: Build Windows installer
+        shell: pwsh
+        run: '& "$env:ProgramFiles(x86)\Inno Setup 6\ISCC.exe" packaging/installer.iss'
+      - uses: actions/upload-artifact@v4
         with:
-          name: kl-stay-finder-ai-windows-api
-          path: dist/KLStayFinderAPI
+          name: kl-stay-finder-ai-windows-installer
+          path: dist/installer/*.exe
+          if-no-files-found: error
