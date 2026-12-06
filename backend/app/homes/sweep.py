@@ -37,7 +37,8 @@ PRICE_BANDS = {
     "buy": [(0, 400_000), (400_000, 700_000), (700_000, 1_200_000), (1_200_000, 0)],
 }
 GONE_AFTER = timedelta(days=3)
-MAX_KEY = 600  # HomeListing.key length
+MAX_KEY = 600
+MAX_STATION_M = 3000  # beyond this (a 45-minute walk) a listing has no rail station worth naming  # HomeListing.key length
 _sweep_lock = asyncio.Lock()  # a manual sweep and a scheduled one must not write the same rows at once
 
 
@@ -333,7 +334,11 @@ def locate(db: Session) -> None:
     for rec in db.scalars(select(HomeListing).where(HomeListing.lat.is_not(None),
                                                     HomeListing.station_m.is_(None))):
         st, dist = nearest_station(rec.lat, rec.lon)
-        rec.station, rec.station_line, rec.station_m = st.name, st.line, round(dist)
+        rec.station_m = round(dist)  # kept even when far, so the listing is not looked up again
+        if dist <= MAX_STATION_M:
+            rec.station, rec.station_line = st.name, st.line
+        else:  # e.g. a Penang flat is not "near" a KL station tens of km away
+            rec.station = rec.station_line = None
     db.flush()
 
 

@@ -72,3 +72,14 @@ def test_same_building_borrows_coordinates(session_factory):
         locate(db)
         b = db.get(HomeListing, "b")
         assert b.lat == 3.088656 and b.station == db.get(HomeListing, "a").station
+
+
+def test_far_listing_gets_no_station(session_factory):
+    from app.homes.sweep import locate
+    with session_factory() as db:
+        db.add(HomeListing(key="pen", source="X", city="pen", deal="rent", url="pen", price=1500,
+                           first_price=1500, lowest_price=1500, name="Penang Flat", lat=5.4141, lon=100.3288))
+        db.flush()
+        locate(db)
+        rec = db.get(HomeListing, "pen")
+        assert rec.station is None and rec.station_m > 3000  # Butterworth is across the water

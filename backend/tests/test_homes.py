@@ -145,3 +145,14 @@ def test_watch_from_sentence_and_listing_endpoints(client, session_factory):
 def test_sweep_endpoint_needs_key(client, monkeypatch):
     monkeypatch.setattr(routes, "make_fetcher", lambda: None)
     assert client.post("/api/v1/homes/sweeps", json={}).status_code == 503
+
+
+def test_market_percentile_in_answer(session_factory):
+    from app.homes.models import HomeListing as HL
+    with session_factory() as db:
+        for i, price in enumerate([1500, 1800, 2000, 2200, 2500, 3000]):
+            db.add(HL(key=f"k{i}", source="X", city="kl", deal="rent", url=f"https://x/{i}", price=price,
+                      first_price=price, lowest_price=price, name=f"Tower {i}", bedrooms=2))
+        db.commit()
+        out = ask.answer(db, "吉隆坡两房")
+        assert out["items"][0]["cheaper_than_pct"] == 83 and "83% 的同类房源便宜" in out["answer"]

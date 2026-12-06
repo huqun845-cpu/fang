@@ -6,6 +6,7 @@ sweeps already saved.
 """
 import re
 import statistics
+from bisect import bisect_right
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 
@@ -187,7 +188,7 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
             "auction_date": auction, "auction_estimate": estimate,
             "photo": (r.photos or [None])[0], "photos": r.photos or [], "furnishing": r.furnishing,
             "lat": r.lat, "lon": r.lon, "station": r.station, "station_line": r.station_line,
-            "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station_m is not None else None}
+            "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station else None}
 
 
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
@@ -206,7 +207,7 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
                         HomeListing.title.ilike(like), HomeListing.station.ilike(like)))
     rows = db.scalars(s.order_by(HomeListing.price).limit(3000)).all()  # cheapest first if capped
     if p.near_rail:  # measured distance where we know it, the listing's own words otherwise
-        rows = [r for r in rows if (r.station_m is not None and r.station_m <= NEAR_RAIL_M)
+        rows = [r for r in rows if (r.station and r.station_m is not None and r.station_m <= NEAR_RAIL_M)
                 or (r.station_m is None and "near rail" in (r.features or []))]
     if p.furnished:
         rows = [r for r in rows if r.furnishing == "fully furnished"
@@ -223,6 +224,10 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
     med = _median_psf(db, [b for b, _ in best]) if best else {}
     items = [listing_dict(b, med.get(b.group_key.split("|")[2]) if b.group_key else None, n)
              for b, n in best]
+    prices = sorted(x["price"] for x in items)
+    if len(prices) >= 5:  # where this price sits among everything that matched the question
+        for x in items:
+            x["cheaper_than_pct"] = round(100 * (len(prices) - bisect_right(prices, x["price"])) / len(prices))
     keys = {
         "price": lambda x: x["price"],
         "deal": lambda x: (-(x["below_building_pct"] or -100), x["price"]),
@@ -245,6 +250,8 @@ def summarize(p: Parsed, items: list[dict], total: int) -> str:
     pick = f"首推 {top['name'] or top['title']}（{top['source']}，RM{top['price']:,}{unit}"
     if top.get("below_building_pct") and top["below_building_pct"] > 0:
         pick += f"，比同楼盘便宜 {top['below_building_pct']}%"
+    if top.get("cheaper_than_pct") is not None and top["cheaper_than_pct"] >= 50:
+        pick += f"，比 {top['cheaper_than_pct']}% 的同类房源便宜"
     if top.get("auction_date"):
         pick += f"，{top['auction_date']} 开拍"
         if top.get("auction_estimate"):
@@ -260,7 +267,7 @@ def answer(db: Session, q: str, stays: list | None = None, limit: int = 20) -> d
     started = datetime.now(UTC)
     p = parse(q)
     if p.deal == "stay":
-        items, total, text = stays_answer(p, stays or [], limit)
+        items, total, text = stays_answer(p, stays or [], limit, db)
     else:
         items, total = search_homes(db, p, limit)
         text = summarize(p, items, total)
@@ -269,7 +276,23 @@ def answer(db: Session, q: str, stays: list | None = None, limit: int = 20) -> d
             "total": total, "items": items, "took_ms": took}
 
 
-def stays_answer(p: Parsed, stays: list, limit: int) -> tuple[list[dict], int, str]:
+def stay_percentile(db: Session | None, key: str, per_night: float) -> int | None:
+    """Where tonight's price sits among this listing's prices seen in the last 30 days (0 = lowest)."""
+    if db is None:
+        return None
+    from datetime import timedelta
+
+    from app.stays.tracking_models import StaySnapshot
+    since = datetime.now(UTC) - timedelta(days=30)
+    seen = db.scalars(select(StaySnapshot.per_night).where(StaySnapshot.key == key,
+                                                           StaySnapshot.observed_at >= since)).all()
+    if len(seen) < 3:
+        return None
+    return round(100 * sum(1 for v in seen if v < per_night - 0.5) / len(seen))
+
+
+def stays_answer(p: Parsed, stays: list, limit: int, db: Session | None = None
+                 ) -> tuple[list[dict], int, str]:
     """Short stays come from the latest finished collection run."""
     from app.stays.merge import filter_stays
 
@@ -288,10 +311,13 @@ def stays_answer(p: Parsed, stays: list, limit: int) -> tuple[list[dict], int, s
         items.append({"source": s.platform, "name": s.name, "url": s.url, "bedrooms": s.bedrooms,
                       "per_night": price.per_night if price else None, "rating": s.rating,
                       "station": s.station, "walk_min": s.walk_min,
-                      "photo": s.photos[0] if s.photos else None})
+                      "photo": s.photos[0] if s.photos else None,
+                      "price_pct_30d": stay_percentile(db, s.key, price.per_night) if price else None})
     if not found:
         return [], 0, f"最近一次日租采集里没有符合「{p.describe()}」的房源。"
     top = items[0]
     near = f"，离 {top['station']} 步行 {top['walk_min']} 分钟" if top.get("station") else ""
+    if top.get("price_pct_30d") is not None and top["price_pct_30d"] <= 20:
+        near += "，现价处于它近 30 天的最低价区间"
     return items, len(found), (f"「{p.describe()}」最近一次采集里有 {len(found)} 套，"
                                f"最便宜 {top['name']}（{top['source']}，RM{top['per_night']:,.0f}/晚{near}）。")

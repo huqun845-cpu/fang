@@ -19,7 +19,8 @@ class Station:
 
 @lru_cache
 def stations() -> tuple[Station, ...]:
-    """Rapid KL LRT, MRT and Monorail stops (from the Rapid KL GTFS feed)."""
+    """Rail stops: Rapid KL LRT, MRT, Monorail, the LRT3 Shah Alam Line (opened 29 June 2026) and
+    BRT Sunway from the Rapid KL GTFS feed, and every KTM Komuter and ETS stop from the KTMB feed."""
     out = []
     for row in STATIONS_FILE.read_text(encoding="utf-8").splitlines():
         if not row.strip():
