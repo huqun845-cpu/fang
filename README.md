@@ -130,6 +130,10 @@ The API sweeps the rent and buy portals on its own and keeps every listing in th
   listings arrive within the hour.
 - Each price change is stored, so a listing knows its first price, its price cuts and how long it
   has been listed. The same unit on several sites is grouped and shown once, at its lowest price.
+- After each sweep up to `HOMES_MAX_DETAILS` (150) listing pages are read, new listings first, for
+  coordinates, photos and furnishing (JSON-LD on PropertyGuru, iProperty and EdgeProp). Mudah
+  listings borrow the coordinates of another listing in the same building. Each listing then gets
+  its nearest LRT/MRT/Monorail station and walking time.
 - A site that gave listings last time and none now raises a Telegram alert.
 - Cities and deals: `HOMES_CITIES=kl,sel`, `HOMES_DEALS=rent,buy`. `HOMES_SCHEDULER=false` turns it off.
 - `FIRECRAWL_SCRAPE_URL` can point at a self-hosted Firecrawl to read pages without credits.
