@@ -156,3 +156,20 @@ def test_market_percentile_in_answer(session_factory):
         db.commit()
         out = ask.answer(db, "吉隆坡两房")
         assert out["items"][0]["cheaper_than_pct"] == 83 and "83% 的同类房源便宜" in out["answer"]
+
+
+def test_stay_answer_warns_about_tourism_tax_and_selangor_fee():
+    from datetime import date
+
+    from app.stays.fees import fees_for
+    from app.stays.models import Price, Stay
+
+    assert fees_for("Jalan PJU 7, Mutiara Damansara, Petaling Jaya").local_per_night == 5
+    assert fees_for("Jalan Ampang, Kuala Lumpur").local_per_night == 0
+    assert fees_for("Lebuh Chulia, George Town", rated_4_star=True).local_per_night == 3
+    price = Price(check_out=date(2026, 12, 11), nights=3, total=600, per_night=200)
+    pj = Stay(platform="booking", listing_id="1", name="PJ Suites", url="https://x/1", lat=3.1, lon=101.6,
+              bedrooms=2, address="Jalan 14/1, Petaling Jaya", prices={"2026-12-11": price})
+    items, total, answer = ask.stays_answer(ask.parse("日租两房每晚300"), [pj], 5)
+    assert total == 1 and items[0]["extra_fees"]["local_fee"] == 5
+    assert "旅游税 RM10/晚" in answer and "雪兰莪可持续费 RM5/晚" in answer and "约 RM45" in answer

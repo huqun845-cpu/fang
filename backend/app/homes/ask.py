@@ -294,6 +294,7 @@ def stay_percentile(db: Session | None, key: str, per_night: float) -> int | Non
 def stays_answer(p: Parsed, stays: list, limit: int, db: Session | None = None
                  ) -> tuple[list[dict], int, str]:
     """Short stays come from the latest finished collection run."""
+    from app.stays.fees import fees_for, fees_sentence
     from app.stays.merge import filter_stays
 
     if not stays:
@@ -312,6 +313,8 @@ def stays_answer(p: Parsed, stays: list, limit: int, db: Session | None = None
                       "per_night": price.per_night if price else None, "rating": s.rating,
                       "station": s.station, "walk_min": s.walk_min,
                       "photo": s.photos[0] if s.photos else None,
+                      "nights": price.nights if price else None,
+                      "extra_fees": fees_for(s.address, s.name).as_dict(),
                       "price_pct_30d": stay_percentile(db, s.key, price.per_night) if price else None})
     if not found:
         return [], 0, f"最近一次日租采集里没有符合「{p.describe()}」的房源。"
@@ -319,5 +322,8 @@ def stays_answer(p: Parsed, stays: list, limit: int, db: Session | None = None
     near = f"，离 {top['station']} 步行 {top['walk_min']} 分钟" if top.get("station") else ""
     if top.get("price_pct_30d") is not None and top["price_pct_30d"] <= 20:
         near += "，现价处于它近 30 天的最低价区间"
+    top_stay = found[0]
+    fees = fees_sentence(fees_for(top_stay.address, top_stay.name), top.get("nights") or 1)
     return items, len(found), (f"「{p.describe()}」最近一次采集里有 {len(found)} 套，"
-                               f"最便宜 {top['name']}（{top['source']}，RM{top['per_night']:,.0f}/晚{near}）。")
+                               f"最便宜 {top['name']}（{top['source']}，RM{top['per_night']:,.0f}/晚{near}）。"
+                               f"另外，{fees}")

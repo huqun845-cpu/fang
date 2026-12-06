@@ -85,6 +85,9 @@ export function AskBox() {
               <div className="chip-row">
                 {item.auction_date && <Badge tone="red">银行拍卖 · {item.auction_date} 开拍{item.auction_estimate ? ` · 估值 ${item.auction_estimate}` : ''}</Badge>}
                 {(item.below_building_pct ?? 0) > 0 && <Badge tone="green">比同楼盘便宜 {item.below_building_pct}%</Badge>}
+                {(item.cheaper_than_pct ?? 0) >= 50 && <Badge tone="green">比同条件 {item.cheaper_than_pct}% 的房源便宜</Badge>}
+                {item.price_pct_30d != null && item.price_pct_30d <= 20 && <Badge tone="green">近 30 天低价</Badge>}
+                {(item.extra_fees?.local_fee ?? 0) > 0 && <Badge>{item.extra_fees!.local_fee_name} RM{item.extra_fees!.local_fee}/晚</Badge>}
                 {(item.price_cuts ?? 0) > 0 && <Badge tone="amber"><TrendingDown size={11}/> 降过 {item.price_cuts} 次（原 RM{item.first_price?.toLocaleString('en-MY')}）</Badge>}
                 {item.furnishing && <Badge>{({'fully furnished': '全家具', 'partially furnished': '部分家具', unfurnished: '无家具'} as Record<string, string>)[item.furnishing] ?? item.furnishing}</Badge>}
                 {item.days_listed != null && <Badge>挂了 {item.days_listed} 天</Badge>}

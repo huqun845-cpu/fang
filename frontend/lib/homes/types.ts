@@ -3,6 +3,8 @@ export type HomeItem = {
   price?: number; first_price?: number; price_cuts?: number; bedrooms?: number | null; bathrooms?: number | null;
   size_sqft?: number | null; psf?: number | null; features?: string[]; days_listed?: number;
   below_building_pct?: number | null; other_sites?: number;
+  cheaper_than_pct?: number | null; price_pct_30d?: number | null;
+  extra_fees?: {tourism_tax_foreigners: number; local_fee: number; local_fee_name: string};
   per_night?: number | null; auction_date?: string | null; auction_estimate?: string | null; furnishing?: string | null; station_m?: number | null; photos?: string[]; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
 };
 export type AskParsed = {deal: 'rent' | 'buy' | 'stay'; city: string; bedrooms: number | null; min_price: number | null; max_price: number | null};
