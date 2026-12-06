@@ -29,7 +29,7 @@ describe('watch helpers', () => {
     expect(w.check_outs).toEqual(['2026-12-12']);
     expect(w.max_per_night).toBe(300);
     expect(w.platforms).toHaveLength(3);
-    expect(w.name).toContain('2/4+BR');
+    expect(w.name).toContain('2/4+ 房');
   });
   it('draws a sparkline with the cheapest point lowest', () => {
     const pts = sparkline([300, 200], 100, 40).split(' ').map(p => p.split(',').map(Number));

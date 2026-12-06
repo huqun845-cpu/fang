@@ -63,7 +63,7 @@ class SecretStore:
     def check_admin(self, password: str) -> None:
         """Raise AdminAuthError unless the password is right. Locks briefly after repeated misses."""
         if time.monotonic() < self._locked_until:
-            raise AdminAuthError("Too many wrong passwords. Try again in a minute.")
+            raise AdminAuthError("密码错太多次，请一分钟后再试")
         ok = False
         if self.env_admin_password:
             ok = hmac.compare_digest(password.encode(), self.env_admin_password.encode())
@@ -75,14 +75,14 @@ class SecretStore:
             self._failures += 1
             if self._failures >= MAX_FAILURES:
                 self._failures, self._locked_until = 0, time.monotonic() + LOCK_SECONDS
-            raise AdminAuthError("Wrong admin password")
+            raise AdminAuthError("管理密码不对")
         self._failures = 0
 
     def set_admin_password(self, new_password: str) -> None:
         if self.env_admin_password:
-            raise AdminAuthError("The admin password is set by ADMIN_PASSWORD on the server")
+            raise AdminAuthError("管理密码由服务器的 ADMIN_PASSWORD 设置，不能在这里改")
         if len(new_password) < 8:
-            raise ValueError("The admin password needs at least 8 characters")
+            raise ValueError("管理密码至少 8 位")
         salt = secrets.token_bytes(16)
         with self._lock:
             data = self._read()
@@ -100,7 +100,7 @@ class SecretStore:
 
     def check_login(self, username: str, password: str) -> None:
         if time.monotonic() < self._login_locked_until:
-            raise AdminAuthError("Too many wrong passwords. Try again in a minute.")
+            raise AdminAuthError("密码错太多次，请一分钟后再试")
         login = self._read().get("login") or {}
         user_ok = hmac.compare_digest(username.strip().encode(),
                                       (login.get("username") or DEFAULT_LOGIN_USER).encode())
@@ -112,12 +112,12 @@ class SecretStore:
             self._login_failures += 1
             if self._login_failures >= MAX_FAILURES:
                 self._login_failures, self._login_locked_until = 0, time.monotonic() + LOCK_SECONDS
-            raise AdminAuthError("Wrong username or password")
+            raise AdminAuthError("账号或密码不对")
         self._login_failures = 0
 
     def set_login(self, enabled: bool | None = None, username: str = "", new_password: str = "") -> None:
         if new_password and len(new_password) < 6:
-            raise ValueError("The password needs at least 6 characters")
+            raise ValueError("密码至少 6 位")
         with self._lock:
             data = self._read()
             login = data.setdefault("login", {})

@@ -68,7 +68,7 @@ def test_lockout_after_repeated_misses(tmp_path):
     for _ in range(5):
         with pytest.raises(sec.AdminAuthError):
             store.check_admin("wrong")
-    with pytest.raises(sec.AdminAuthError, match="Too many"):
+    with pytest.raises(sec.AdminAuthError, match="太多次"):
         store.check_admin("right-password")
 
 

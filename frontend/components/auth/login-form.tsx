@@ -52,7 +52,7 @@ export function LoginForm() {
 
   return <div className="login-page">
     <aside className="login-hero">
-      <div className="brand login-brand"><span className="brand-mark">K</span><span><b>KL Stay Finder</b><small>STAY SMARTER</small></span></div>
+      <div className="brand login-brand"><span className="brand-mark">房</span><span><b>马来西亚找房助手</b><small>长租 · 买房 · 日租</small></span></div>
       <div className="login-pitch">
         <h1>马来西亚找房，<br/>一句话就够。</h1>
         <p>长租、买房、日租，各大网站的房源自动汇总，每小时更新。</p>
@@ -68,7 +68,7 @@ export function LoginForm() {
 
     <main className="login-main">
       <form className="login-card" onSubmit={submit}>
-        <div className="brand login-brand-mobile"><span className="brand-mark">K</span><span><b>KL Stay Finder</b><small>STAY SMARTER</small></span></div>
+        <div className="brand login-brand-mobile"><span className="brand-mark">房</span><span><b>马来西亚找房助手</b><small>长租 · 买房 · 日租</small></span></div>
         <span className="login-lock"><Lock size={20}/></span>
         <h2>欢迎回来</h2>
         <p className="login-sub">登录进入你的找房工作台</p>

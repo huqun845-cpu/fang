@@ -36,7 +36,7 @@ class ScheduleCreate(BaseModel):
         fixed = self.check_in is not None and bool(self.check_outs)
         rolling = self.days_ahead is not None and bool(self.nights)
         if fixed == rolling:
-            raise ValueError("give either check_in and check_outs, or days_ahead and nights")
+            raise ValueError("请给固定日期（入住和退房），或滚动日期（几天后入住、住几晚），二选一")
         self.query_for(today_kl())  # validates the dates
         return self
 

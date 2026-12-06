@@ -36,7 +36,7 @@ class WatchCreate(BaseModel):
     @model_validator(mode="after")
     def _dates(self):
         if any(c <= self.check_in for c in self.check_outs):
-            raise ValueError("every check-out must be after check-in")
+            raise ValueError("退房日期都要晚于入住日期")
         return self
 
 
@@ -74,7 +74,7 @@ def add_watch(body: WatchCreate, db: Db, schedules: Annotated[ScheduleStore, Dep
 def delete_watch(watch_id: str, db: Db):
     w = db.get(StayWatch, watch_id)
     if w is None:
-        raise HTTPException(status_code=404, detail="Watch not found")
+        raise HTTPException(status_code=404, detail="找不到这个监控")
     db.delete(w)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

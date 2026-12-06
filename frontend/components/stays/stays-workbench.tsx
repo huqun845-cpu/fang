@@ -4,6 +4,7 @@ import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, LineChart, Repeat, Train, Trash2} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
+import {tagLabel} from '@/lib/i18n';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {
   estimateCalls, filterParams, nightsBetween, PLATFORMS, platformLabel, sparkline, watchFromFilters,
@@ -12,6 +13,7 @@ import {
 } from '@/lib/stays/types';
 
 const PAGE = 60;
+const STATUS_ZH: Record<string, string> = {running: '采集中', done: '完成', failed: '失败', queued: '排队中', cancelled: '已取消'};
 const rm = (n: number) => `RM ${Math.round(n).toLocaleString('en-MY')}`;
 const safeUrl = (u?: string) => (u && /^https:\/\//.test(u) ? u : undefined);
 const isoDay = (offset: number) => new Date(Date.now() + 8 * 3600_000 + offset * 86_400_000).toISOString().slice(0, 10);
@@ -93,42 +95,42 @@ export function StaysWorkbench() {
 
   const setF = (patch: Partial<StayFilterState>) => { setFilters(f => ({...f, ...patch})); setPage(0); };
   const exportUrl = (kind: 'xlsx' | 'html') => `/api/backend/api/v1/stays/jobs/${jobId}/export.${kind}?${filterParams(filters)}`;
-  const formError = !checkOuts.length ? 'Pick a check-out date' : checkOuts.some(c => nightsBetween(checkIn, c) < 1) ? 'Check-out must be after check-in'
-    : !bedrooms.length ? 'Pick at least one bedroom count' : !platforms.length ? 'Pick at least one platform' : '';
+  const formError = !checkOuts.length ? '请选退房日期' : checkOuts.some(c => nightsBetween(checkIn, c) < 1) ? '退房日期要晚于入住日期'
+    : !bedrooms.length ? '至少选一个房数' : !platforms.length ? '至少选一个平台' : '';
 
   return <main className="public-content stays-page">
     <div className="page-title">
       <div>
-        <h1>Short stays near the rail</h1>
-        <p>Collects every whole-home listing in Kuala Lumpur from Booking.com, Airbnb and Agoda at once, with photos, prices for each check-out date and the walk to the nearest LRT, MRT or Monorail station.</p>
+        <h1>地铁周边日租</h1>
+        <p>一次采集吉隆坡 Booking.com、Airbnb 和 Agoda 上的全部整套房源，带照片、每个退房日期的价格，以及到最近 LRT、MRT 或单轨站的步行距离。</p>
       </div>
-      <Link className="btn btn-ghost" href="/stays/settings">Settings · API key</Link>
+      <Link className="btn btn-ghost" href="/stays/settings">设置 · 密钥</Link>
     </div>
 
     <Card className="stays-form">
       <form onSubmit={e => { e.preventDefault(); if (!formError) start.mutate(); }}>
         <div className="stays-form-grid">
-          <div className="field"><label htmlFor="ci">CHECK-IN</label><input id="ci" type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)}/></div>
-          <div className="field"><label htmlFor="co1">CHECK-OUT</label><input id="co1" type="date" value={checkOut1} onChange={e => setCheckOut1(e.target.value)}/></div>
-          <div className="field"><label htmlFor="co2">OR CHECK-OUT (OPTIONAL)</label><input id="co2" type="date" value={checkOut2} onChange={e => setCheckOut2(e.target.value)}/></div>
-          <div className="field"><label htmlFor="mc">CALL BUDGET</label><input id="mc" type="number" min={1} max={3000} value={maxCalls} onChange={e => setMaxCalls(+e.target.value || 1)}/></div>
+          <div className="field"><label htmlFor="ci">入住</label><input id="ci" type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)}/></div>
+          <div className="field"><label htmlFor="co1">退房</label><input id="co1" type="date" value={checkOut1} onChange={e => setCheckOut1(e.target.value)}/></div>
+          <div className="field"><label htmlFor="co2">或另一个退房日（可选）</label><input id="co2" type="date" value={checkOut2} onChange={e => setCheckOut2(e.target.value)}/></div>
+          <div className="field"><label htmlFor="mc">调用上限</label><input id="mc" type="number" min={1} max={3000} value={maxCalls} onChange={e => setMaxCalls(+e.target.value || 1)}/></div>
         </div>
         <div className="stays-form-row">
-          <span className="stays-label">Bedrooms</span>
+          <span className="stays-label">房数</span>
           {[2, 3, 4].map(b => <button type="button" key={b} className={`chip ${bedrooms.includes(b) ? 'chip-on' : ''}`} onClick={() => setBedrooms(toggle(bedrooms, b))}>{b === 4 ? '4+' : b}</button>)}
-          <span className="stays-label">Platforms</span>
+          <span className="stays-label">平台</span>
           {PLATFORMS.map(p => <button type="button" key={p.key} className={`chip ${platforms.includes(p.key) ? 'chip-on' : ''}`} onClick={() => setPlatforms(toggle(platforms, p.key))}>{p.label}</button>)}
         </div>
         <div className="stays-form-row">
-          <label className="deep-toggle"><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)}/> <Repeat size={13}/> Keep collecting every</label>
-          <select aria-label="Repeat interval" value={everyHours} onChange={e => setEveryHours(+e.target.value)} disabled={!repeat}>
-            <option value={0}>auto (12 h far out → 30 min near check-in)</option>
-            {[6, 12, 24, 48].map(h => <option key={h} value={h}>{h} hours</option>)}
+          <label className="deep-toggle"><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)}/> <Repeat size={13}/> 定时重复采集，间隔</label>
+          <select aria-label="重复间隔" value={everyHours} onChange={e => setEveryHours(+e.target.value)} disabled={!repeat}>
+            <option value={0}>自动（离入住远每 12 小时，临近每 30 分钟）</option>
+            {[6, 12, 24, 48].map(h => <option key={h} value={h}>每 {h} 小时</option>)}
           </select>
-          <span className="stays-hint">About {estimate} provider calls per run (capped at {maxCalls}).{repeat ? ' The first run starts within a minute; repeats stop once check-in has passed.' : ''}</span>
-          <button className="btn" type="submit" disabled={!!formError || start.isPending}>{start.isPending ? 'Starting…' : repeat ? 'Save and start' : 'Collect now'}</button>
+          <span className="stays-hint">每次约调用 {estimate} 次（上限 {maxCalls}）。{repeat ? '第一次一分钟内开始；过了入住日期自动停止。' : ''}</span>
+          <button className="btn" type="submit" disabled={!!formError || start.isPending}>{start.isPending ? '启动中…' : repeat ? '保存并开始' : '立即采集'}</button>
         </div>
-        {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">add your Firecrawl key</Link></>}</p>}
+        {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">先填 Firecrawl 密钥</Link></>}</p>}
       </form>
     </Card>
 
@@ -137,76 +139,76 @@ export function StaysWorkbench() {
         {job ? <JobPanel job={job}/> : null}
         {job?.status === 'done' && <>
           <div className="results-toolbar stays-filters">
-            <select aria-label="Check-out" value={filters.check_out} onChange={e => setF({check_out: e.target.value})}>
-              {job.query.check_outs.map(c => <option key={c} value={c}>Check out {c.slice(5)} ({nightsBetween(job.query.check_in, c)} nights)</option>)}
+            <select aria-label="退房日" value={filters.check_out} onChange={e => setF({check_out: e.target.value})}>
+              {job.query.check_outs.map(c => <option key={c} value={c}>{c.slice(5)} 退房（{nightsBetween(job.query.check_in, c)} 晚）</option>)}
             </select>
             <div className="chip-row">
-              {[2, 3, 4].map(b => <button key={b} className={`chip ${filters.bedrooms.includes(b) ? 'chip-on' : ''}`} onClick={() => setF({bedrooms: toggle(filters.bedrooms, b)})}>{b === 4 ? '4+' : b} BR</button>)}
+              {[2, 3, 4].map(b => <button key={b} className={`chip ${filters.bedrooms.includes(b) ? 'chip-on' : ''}`} onClick={() => setF({bedrooms: toggle(filters.bedrooms, b)})}>{b === 4 ? '4+' : b} 房</button>)}
               {PLATFORMS.map(p => <button key={p.key} className={`chip ${filters.platform.includes(p.key) ? 'chip-on' : ''}`} onClick={() => setF({platform: toggle(filters.platform, p.key)})}>{p.label}</button>)}
             </div>
-            <select aria-label="Distance" value={filters.max_station_m} onChange={e => setF({max_station_m: +e.target.value})}>
-              {[300, 500, 800, 1500, 100000].map(m => <option key={m} value={m}>{m >= 100000 ? 'Any distance' : `Within ${m} m of a station`}</option>)}
+            <select aria-label="距离" value={filters.max_station_m} onChange={e => setF({max_station_m: +e.target.value})}>
+              {[300, 500, 800, 1500, 100000].map(m => <option key={m} value={m}>{m >= 100000 ? '距离不限' : `离车站 ${m} 米以内`}</option>)}
             </select>
-            <input aria-label="Max per night" placeholder="Max RM / night" value={filters.max_per_night} onChange={e => setF({max_per_night: e.target.value})}/>
-            <select aria-label="Sort" value={filters.sort} onChange={e => setF({sort: e.target.value as StayFilterState['sort']})}>
-              <option value="price">Cheapest first</option><option value="value">Best value</option>
-              <option value="distance">Closest to station</option><option value="rating">Highest rated</option>
+            <input aria-label="每晚最高价" placeholder="每晚最高 RM" value={filters.max_per_night} onChange={e => setF({max_per_night: e.target.value})}/>
+            <select aria-label="排序" value={filters.sort} onChange={e => setF({sort: e.target.value as StayFilterState['sort']})}>
+              <option value="price">最便宜优先</option><option value="value">性价比最高</option>
+              <option value="distance">离车站最近</option><option value="rating">评分最高</option>
             </select>
-            <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> Cheapest per building</label>
-            <button className="btn" onClick={() => watch.mutate(job)} disabled={watch.isPending}><Bell size={13}/> {watch.isSuccess ? 'Watching' : 'Alert me on changes'}</button>
+            <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> 同楼只看最便宜</label>
+            <button className="btn" onClick={() => watch.mutate(job)} disabled={watch.isPending}><Bell size={13}/> {watch.isSuccess ? '已在监控' : '有变化时提醒我'}</button>
             <a className="btn btn-ghost" href={exportUrl('xlsx')}><Download size={13}/> Excel</a>
-            <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> Photo page</a>
+            <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> 带照片网页</a>
           </div>
-          <p className="stays-hint">{results.data ? `${results.data.total} matching stays` : 'Loading…'} · prices in MYR including the taxes each platform lists</p>
-          {watch.isSuccess && <p className="settings-ok">Watching these filters. Prices are re-collected every 24 hours; drops and new listings go to Telegram once it is set up under Settings.</p>}
+          <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合` : '加载中…'} · 价格为马币，含各平台标示的税费</p>
+          {watch.isSuccess && <p className="settings-ok">已开始监控这组条件。每 24 小时重新采集一次价格，降价和新房源会推送到 Telegram（需先在设置里接好）。</p>}
           {watch.error && <p className="stays-error">{(watch.error as Error).message}</p>}
           <div className="stays-grid">
             {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in}/>)}
           </div>
-          {results.data && !results.data.items.length && <EmptyState title="No stays match" detail="Try a longer walk, more bedroom counts or a higher price."/>}
+          {results.data && !results.data.items.length && <EmptyState title="没有符合条件的房源" detail="试试放宽步行距离、多选几个房数，或提高价格上限。"/>}
           {results.data && results.data.total > PAGE && <div className="stays-pager">
-            <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-            <span>Page {page + 1} of {Math.ceil(results.data.total / PAGE)}</span>
-            <button className="chip" disabled={(page + 1) * PAGE >= results.data.total} onClick={() => setPage(page + 1)}>Next</button>
+            <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
+            <span>第 {page + 1} / {Math.ceil(results.data.total / PAGE)} 页</span>
+            <button className="chip" disabled={(page + 1) * PAGE >= results.data.total} onClick={() => setPage(page + 1)}>下一页</button>
           </div>}
         </>}
-        {!job && <Card><EmptyState title={jobs.isError ? 'Stay service unavailable' : 'No collection yet'} detail={jobs.isError ? 'Check that the backend is running, then add your Firecrawl key under Settings.' : 'Pick your dates above and start a collection.'}/></Card>}
+        {!job && <Card><EmptyState title={jobs.isError ? '日租服务暂不可用' : '还没有采集'} detail={jobs.isError ? '请检查后端是否在运行，然后在设置里填 Firecrawl 密钥。' : '在上面选好日期，开始采集。'}/></Card>}
       </section>
 
       <aside className="stays-side">
         <Card>
-          <div className="card-heading"><b>Runs</b><span>Saved on the server</span></div>
+          <div className="card-heading"><b>采集记录</b><span>保存在服务器</span></div>
           {(jobs.data ?? []).map(j => <button key={j.id} className={`stays-run ${j.id === jobId ? 'active' : ''}`} onClick={() => { setJobId(j.id); setFilters(f => ({...f, check_out: j.query.check_outs[0] ?? ''})); setPage(0); }}>
             <b>{j.query.check_in.slice(5)} → {j.query.check_outs.map(c => c.slice(5)).join(' / ')}</b>
-            <small>{new Date(j.started_at).toLocaleString()} · {j.status === 'done' ? `${j.total} stays` : j.status}</small>
+            <small>{new Date(j.started_at).toLocaleString('zh-CN')} · {j.status === 'done' ? `${j.total} 套` : STATUS_ZH[j.status] ?? j.status}</small>
           </button>)}
-          {!jobs.data?.length && <small className="stays-hint">Runs appear here.</small>}
+          {!jobs.data?.length && <small className="stays-hint">采集记录会显示在这里。</small>}
         </Card>
         <Card>
-          <div className="card-heading"><b>Alerts</b><span>Latest changes</span></div>
+          <div className="card-heading"><b>提醒</b><span>最新变化</span></div>
           {(alerts.data ?? []).map(a => <a key={a.id} className="stays-run" href={a.url || undefined} target="_blank" rel="noreferrer">
-            <b>{a.kind === 'drop' ? `Price drop RM ${Math.round(a.old_per_night ?? 0)} → ${Math.round(a.new_per_night ?? 0)}` : a.kind === 'new' ? `New · RM ${Math.round(a.new_per_night ?? 0)} / night` : 'Gone (likely booked)'}</b>
-            <small>{a.name.slice(0, 40)} · {a.bedrooms ?? '?'} BR · {a.station} {a.station_m != null ? `${a.station_m} m` : ''}</small>
+            <b>{a.kind === 'drop' ? `降价 RM ${Math.round(a.old_per_night ?? 0)} → ${Math.round(a.new_per_night ?? 0)}` : a.kind === 'new' ? `新房源 · RM ${Math.round(a.new_per_night ?? 0)} / 晚` : '下架了（可能已被订）'}</b>
+            <small>{a.name.slice(0, 40)} · {a.bedrooms ?? '?'} 房 · {a.station} {a.station_m != null ? `${a.station_m} 米` : ''}</small>
           </a>)}
-          {!alerts.data?.length && <small className="stays-hint">Changes to watched searches appear here after the next collection.</small>}
+          {!alerts.data?.length && <small className="stays-hint">监控条件的变化会在下次采集后显示在这里。</small>}
         </Card>
         <Card>
-          <div className="card-heading"><b>Watches</b><span>Alert on changes</span></div>
+          <div className="card-heading"><b>监控</b><span>有变化就提醒</span></div>
           {(watches.data ?? []).map(w => <div key={w.id} className="stays-run">
-            <b>{w.name || `${w.check_in.slice(5)} watch`}</b>
-            <small>{[w.notify_drop && `drops ≥${w.drop_pct}%`, w.notify_new && 'new', w.notify_gone && 'gone'].filter(Boolean).join(' · ')}{w.max_per_night ? ` · ≤ RM ${w.max_per_night}` : ''}</small>
-            <button className="icon-btn" aria-label="Delete watch" onClick={() => unwatch.mutate(w.id)}><Trash2 size={14}/></button>
+            <b>{w.name || `${w.check_in.slice(5)} 入住的监控`}</b>
+            <small>{[w.notify_drop && `降价 ≥${w.drop_pct}%`, w.notify_new && '新房源', w.notify_gone && '下架'].filter(Boolean).join(' · ')}{w.max_per_night ? ` · ≤ RM ${w.max_per_night}` : ''}</small>
+            <button className="icon-btn" aria-label="删除监控" onClick={() => unwatch.mutate(w.id)}><Trash2 size={14}/></button>
           </div>)}
-          {!watches.data?.length && <small className="stays-hint">Filter the results, then press “Alert me on changes”.</small>}
+          {!watches.data?.length && <small className="stays-hint">先筛选结果，再点“有变化时提醒我”。</small>}
         </Card>
         <Card>
-          <div className="card-heading"><b>Repeating collections</b><span>Run by the server</span></div>
+          <div className="card-heading"><b>定时采集</b><span>服务器自动运行</span></div>
           {(schedules.data ?? []).map(s => <div key={s.id} className="stays-run">
-            <b>{s.check_in ? `${s.check_in.slice(5)} → ${s.check_outs.map(c => c.slice(5)).join(' / ')}` : `${s.days_ahead} days ahead, ${s.nights.join('/')} nights`}</b>
-            <small>Every {formatInterval(s.interval_minutes ?? s.every_hours * 60)}{s.adaptive ? ' (auto)' : ''} · last {s.last_run_at ? new Date(s.last_run_at).toLocaleString() : 'not yet'}</small>
-            <button className="icon-btn" aria-label="Delete repeating collection" onClick={() => remove.mutate(s.id)}><Trash2 size={14}/></button>
+            <b>{s.check_in ? `${s.check_in.slice(5)} → ${s.check_outs.map(c => c.slice(5)).join(' / ')}` : `${s.days_ahead} 天后入住，住 ${s.nights.join('/')} 晚`}</b>
+            <small>每 {formatInterval(s.interval_minutes ?? s.every_hours * 60)}{s.adaptive ? '（自动）' : ''} · 上次 {s.last_run_at ? new Date(s.last_run_at).toLocaleString('zh-CN') : '还没运行'}</small>
+            <button className="icon-btn" aria-label="删除定时采集" onClick={() => remove.mutate(s.id)}><Trash2 size={14}/></button>
           </div>)}
-          {!schedules.data?.length && <small className="stays-hint">Tick “Keep collecting” to refresh prices on a timer.</small>}
+          {!schedules.data?.length && <small className="stays-hint">勾选“定时重复采集”就会按时刷新价格。</small>}
         </Card>
       </aside>
     </div>
@@ -217,17 +219,17 @@ function JobPanel({job}: {job: Job}) {
   const p = job.progress;
   return <Card className="stays-job">
     <div className="card-heading">
-      <b>Run {job.query.check_in} → {job.query.check_outs.join(' / ')}</b>
-      <Badge tone={job.status === 'done' ? 'green' : job.status === 'failed' ? 'red' : 'amber'}>{job.status === 'running' ? 'COLLECTING' : job.status.toUpperCase()}</Badge>
+      <b>采集 {job.query.check_in} → {job.query.check_outs.join(' / ')}</b>
+      <Badge tone={job.status === 'done' ? 'green' : job.status === 'failed' ? 'red' : 'amber'}>{STATUS_ZH[job.status] ?? job.status}</Badge>
     </div>
     <div className="stays-job-stats">
-      <span>{p.calls} / {p.max_calls} calls{p.failed_calls ? ` · ${p.failed_calls} failed` : ''}</span>
+      <span>调用 {p.calls} / {p.max_calls} 次{p.failed_calls ? ` · 失败 ${p.failed_calls}` : ''}</span>
       {PLATFORMS.map(x => <span key={x.key}>{x.label}: {p.found[x.key] ?? 0}</span>)}
-      {job.status === 'done' && <span><b>{job.total}</b> after merging</span>}
+      {job.status === 'done' && <span>合并后 <b>{job.total}</b> 套</span>}
     </div>
     {job.status === 'running' && <div className="stays-bar"><i style={{width: `${Math.min(100, (p.calls / Math.max(1, p.max_calls)) * 100)}%`}}/></div>}
     {job.error && <p className="stays-error">{job.error}</p>}
-    {p.log.length > 0 && <details><summary>Log</summary><pre className="stays-log">{p.log.slice(-30).join('\n')}</pre></details>}
+    {p.log.length > 0 && <details><summary>日志</summary><pre className="stays-log">{p.log.slice(-30).join('\n')}</pre></details>}
   </Card>;
 }
 
@@ -239,33 +241,33 @@ function StayCard({stay: s, checkOut, checkIn}: {stay: Stay; checkOut: string; c
   const photo = safeUrl(s.photos[i]);
   return <Card className="stays-card">
     <div className="stays-photo">
-      {photo ? <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/> : <span>No photo</span>}
+      {photo ? <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer"/> : <span>暂无照片</span>}
       <span className={`stays-platform ${s.platform}`}>{platformLabel(s.platform)}</span>
       {s.photos.length > 1 && <>
-        <button aria-label="Previous photo" className="stays-nav left" onClick={() => setI((i + s.photos.length - 1) % s.photos.length)}><ChevronLeft size={16}/></button>
-        <button aria-label="Next photo" className="stays-nav right" onClick={() => setI((i + 1) % s.photos.length)}><ChevronRight size={16}/></button>
+        <button aria-label="上一张" className="stays-nav left" onClick={() => setI((i + s.photos.length - 1) % s.photos.length)}><ChevronLeft size={16}/></button>
+        <button aria-label="下一张" className="stays-nav right" onClick={() => setI((i + 1) % s.photos.length)}><ChevronRight size={16}/></button>
         <span className="stays-count">{i + 1}/{s.photos.length}</span>
       </>}
     </div>
     <div className="stays-body">
       <h3>{s.name}</h3>
       <small className="spec-row">
-        <span><BedDouble size={13}/> {s.bedrooms ?? '?'} BR{s.beds ? ` · ${s.beds} beds` : ''}</span>
+        <span><BedDouble size={13}/> {s.bedrooms ?? '?'} 房{s.beds ? ` · ${s.beds} 张床` : ''}</span>
         {s.bathrooms ? <span><Bath size={13}/> {s.bathrooms}</span> : null}
-        {s.station && <span><Train size={13}/> {s.station_line} {s.station} · {s.station_m} m (~{s.walk_min} min)</span>}
+        {s.station && <span><Train size={13}/> {s.station_line} {s.station} · {s.station_m} 米（步行约 {s.walk_min} 分钟）</span>}
       </small>
-      {price && <div className="stay-price">{rm(price.per_night)} <span className="psf">/ night · {rm(price.total)} for {nightsBetween(checkIn, price.check_out)} nights</span></div>}
-      {others.map(p => <small key={p.check_out} className="stays-hint">Check out {p.check_out.slice(5)}: {rm(p.per_night)} / night</small>)}
+      {price && <div className="stay-price">{rm(price.per_night)} <span className="psf">/ 晚 · {nightsBetween(checkIn, price.check_out)} 晚共 {rm(price.total)}</span></div>}
+      {others.map(p => <small key={p.check_out} className="stays-hint">{p.check_out.slice(5)} 退房：{rm(p.per_night)} / 晚</small>)}
       <div className="badge-row">
-        {s.rating ? <Badge tone="blue">{s.rating.toFixed(1)} / 10{s.reviews ? ` · ${s.reviews}` : ''}</Badge> : null}
-        {s.free_cancellation && <Badge tone="green">Free cancellation</Badge>}
-        {s.no_prepayment && <Badge tone="green">No prepayment</Badge>}
-        {s.group && <Badge tone={s.cheapest_in_group ? 'green' : 'amber'}>{s.cheapest_in_group ? 'Cheapest in building' : 'Cheaper elsewhere'} · {s.group_platforms.map(platformLabel).join(' / ')}</Badge>}
-        {s.tags.slice(0, 2).map(t => <Badge key={t}>{t}</Badge>)}
+        {s.rating ? <Badge tone="blue">{s.rating.toFixed(1)} / 10{s.reviews ? ` · ${s.reviews} 条评价` : ''}</Badge> : null}
+        {s.free_cancellation && <Badge tone="green">免费取消</Badge>}
+        {s.no_prepayment && <Badge tone="green">无需预付</Badge>}
+        {s.group && <Badge tone={s.cheapest_in_group ? 'green' : 'amber'}>{s.cheapest_in_group ? '同楼最便宜' : '别的平台更便宜'} · {s.group_platforms.map(platformLabel).join(' / ')}</Badge>}
+        {[...new Set(s.tags.map(tagLabel).filter((t): t is string => !!t))].slice(0, 2).map(t => <Badge key={t}>{t}</Badge>)}
       </div>
       <div className="stays-card-links">
-        {safeUrl(price?.url) && <a className="source-link" href={safeUrl(price?.url)} target="_blank" rel="noreferrer">Book on {platformLabel(s.platform)} ↗</a>}
-        {price && <button className="source-link stays-link-btn" onClick={() => setShowHistory(!showHistory)}><LineChart size={12}/> Price history</button>}
+        {safeUrl(price?.url) && <a className="source-link" href={safeUrl(price?.url)} target="_blank" rel="noreferrer">去 {platformLabel(s.platform)} 预订 ↗</a>}
+        {price && <button className="source-link stays-link-btn" onClick={() => setShowHistory(!showHistory)}><LineChart size={12}/> 价格走势</button>}
       </div>
       {showHistory && price && <PriceHistory stay={s} checkIn={checkIn} checkOut={price.check_out}/>}
     </div>
@@ -279,15 +281,15 @@ function PriceHistory({stay, checkIn, checkOut}: {stay: Stay; checkIn: string; c
     retry: false,
   });
   const pts = (q.data ?? []).map(p => p.per_night);
-  if (q.isLoading) return <small className="stays-hint">Loading price history…</small>;
-  if (pts.length < 2) return <small className="stays-hint">{pts.length ? `Seen once at ${rm(pts[0])} / night. A line appears after the next collection.` : 'No history yet.'}</small>;
+  if (q.isLoading) return <small className="stays-hint">正在加载价格走势…</small>;
+  if (pts.length < 2) return <small className="stays-hint">{pts.length ? `只记录过一次：${rm(pts[0])} / 晚。下次采集后会出现走势线。` : '还没有历史价格。'}</small>;
   const lo = Math.min(...pts), hi = Math.max(...pts), last = pts.at(-1)!;
   return <div className="stays-history">
-    <svg viewBox="0 0 220 48" role="img" aria-label="Price per night over time"><polyline points={sparkline(pts, 220, 48)} fill="none" stroke="var(--blue)" strokeWidth="2"/></svg>
-    <small className="stays-hint">{pts.length} checks · now {rm(last)} · low {rm(lo)} · high {rm(hi)}{last <= lo ? ' · lowest seen' : ''}</small>
+    <svg viewBox="0 0 220 48" role="img" aria-label="每晚价格走势"><polyline points={sparkline(pts, 220, 48)} fill="none" stroke="var(--blue)" strokeWidth="2"/></svg>
+    <small className="stays-hint">记录 {pts.length} 次 · 现在 {rm(last)} · 最低 {rm(lo)} · 最高 {rm(hi)}{last <= lo ? ' · 历史最低' : ''}</small>
   </div>;
 }
 
 function formatInterval(minutes: number) {
-  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
+  return minutes < 60 ? `${minutes} 分钟` : `${Math.round(minutes / 60)} 小时`;
 }

@@ -39,18 +39,18 @@ class StayQuery(BaseModel):
     def _beds(cls, v: list[int]) -> list[int]:
         v = sorted({b for b in v if 1 <= b <= 8})
         if not v:
-            raise ValueError("bedrooms must be between 1 and 8")
+            raise ValueError("房数要在 1 到 8 之间")
         return v
 
     @model_validator(mode="after")
     def _dates(self):
         if self.area not in AREAS:
-            raise ValueError(f"unknown area {self.area}")
+            raise ValueError(f"不支持的区域：{self.area}")
         self.check_outs = sorted(set(self.check_outs))
         if any(c <= self.check_in for c in self.check_outs):
-            raise ValueError("every check-out must be after check-in")
+            raise ValueError("退房日期都要晚于入住日期")
         if any((c - self.check_in).days > 30 for c in self.check_outs):
-            raise ValueError("stays longer than 30 nights are not supported")
+            raise ValueError("最多支持住 30 晚")
         return self
 
 

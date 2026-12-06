@@ -3,8 +3,8 @@ import {cityLabel,median,pricePerSqft} from '@/lib/search/criteria';
 
 describe('search criteria helpers',()=>{
   it('labels known cities and falls back to Kuala Lumpur',()=>{
-    expect(cityLabel('pen')).toBe('Penang');
-    expect(cityLabel('nowhere')).toBe('Kuala Lumpur');
+    expect(cityLabel('pen')).toBe('槟城');
+    expect(cityLabel('nowhere')).toBe('吉隆坡');
   });
   it('computes price per sqft only when both values exist',()=>{
     expect(pricePerSqft({price:2000,size_sqft:1000} as never)).toBe(2);

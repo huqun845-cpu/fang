@@ -70,4 +70,4 @@ def test_repeated_wrong_logins_lock_briefly(tmp_path):
         store.check_login("admin", "123456")
         raise AssertionError("should be locked")
     except sec.AdminAuthError as exc:
-        assert "Too many" in str(exc)
+        assert "太多次" in str(exc)

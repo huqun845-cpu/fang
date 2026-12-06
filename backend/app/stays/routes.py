@@ -44,7 +44,7 @@ def make_caller() -> Caller | None:
 def get_caller() -> Caller:
     call = make_caller()
     if call is None:
-        raise HTTPException(status_code=503, detail="Stay collection is not configured: add a Firecrawl key on the settings page or set FIRECRAWL_API_KEY")
+        raise HTTPException(status_code=503, detail="日租采集还没配置：请在设置页填 Firecrawl 密钥")
     return call
 
 
@@ -71,7 +71,7 @@ def list_jobs(jobs: Jobs, limit: int = Query(20, ge=1, le=100)):
 def _job(jobs: JobStore, job_id: str) -> Job:
     job = jobs.get(job_id)
     if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
+        raise HTTPException(status_code=404, detail="找不到这次采集")
     return job
 
 
@@ -145,5 +145,5 @@ def add_schedule(body: ScheduleCreate, schedules: Schedules):
 @router.delete("/schedules/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_schedule(schedule_id: str, schedules: Schedules):
     if not schedules.remove(schedule_id):
-        raise HTTPException(status_code=404, detail="Schedule not found")
+        raise HTTPException(status_code=404, detail="找不到这个定时采集")
     return Response(status_code=status.HTTP_204_NO_CONTENT)

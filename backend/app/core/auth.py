@@ -48,7 +48,7 @@ async def require_login(request: Request, call_next):
     path = request.url.path
     if (path.startswith("/api/") and request.method != "OPTIONS" and not path.startswith(OPEN_PATHS)
             and login_required() and not signed_in(request)):
-        return JSONResponse({"detail": "Sign in first"}, status_code=401)
+        return JSONResponse({"detail": "请先登录"}, status_code=401)
     return await call_next(request)
 
 
@@ -69,7 +69,7 @@ def login(body: Login, request: Request, response: Response):
     try:
         store.check_login(body.username, body.password)
     except AdminAuthError as exc:
-        locked = "Too many" in str(exc)
+        locked = "太多次" in str(exc)
         raise HTTPException(status_code=429 if locked else 401,
                             detail="尝试太多次，请一分钟后再试" if locked else "账号或密码不对") from exc
     days = settings.session_days if body.remember else 1

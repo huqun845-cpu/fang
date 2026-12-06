@@ -23,7 +23,7 @@ def get_fetcher() -> Fetcher:
     try:
         return firecrawl_fetcher(firecrawl_key())
     except CollectorNotConfigured as exc:
-        raise HTTPException(status_code=503, detail="Live search is not configured: set FIRECRAWL_API_KEY") from exc
+        raise HTTPException(status_code=503, detail="实时搜索还没配置：请先填 Firecrawl 密钥") from exc
 
 @router.get("/search")
 async def live_search(criteria: Annotated[SearchCriteria, Depends()],
@@ -56,7 +56,7 @@ def create_listing(payload: ListingCreate, db: DbSession):
 @router.post("/booking-intents", status_code=status.HTTP_201_CREATED)
 def create_booking_intent(payload: BookingIntentCreate, db: DbSession):
     if not db.get(Listing, payload.listing_id):
-        raise HTTPException(status_code=404, detail="Listing not found")
+        raise HTTPException(status_code=404, detail="找不到这套房源")
     intent = BookingIntent(**payload.model_dump(), status="draft")
     db.add(intent)
     db.flush()

@@ -1,17 +1,17 @@
 export const CITY_OPTIONS = [
-  {key: 'kl', label: 'Kuala Lumpur'},
-  {key: 'sel', label: 'Selangor (whole state)'},
-  {key: 'cyb', label: 'Cyberjaya / Putrajaya'},
-  {key: 'pen', label: 'Penang'},
-  {key: 'jb', label: 'Johor Bahru'},
-  {key: 'srb', label: 'Seremban'},
-  {key: 'mlk', label: 'Melaka'},
-  {key: 'kk', label: 'Kota Kinabalu'},
-  {key: 'kch', label: 'Kuching'},
+  {key: 'kl', label: '吉隆坡'},
+  {key: 'sel', label: '雪兰莪（全州）'},
+  {key: 'cyb', label: '赛城 / 布城'},
+  {key: 'pen', label: '槟城'},
+  {key: 'jb', label: '新山'},
+  {key: 'srb', label: '芙蓉'},
+  {key: 'mlk', label: '马六甲'},
+  {key: 'kk', label: '亚庇'},
+  {key: 'kch', label: '古晋'},
 ] as const;
 
 export function cityLabel(key: string | null): string {
-  return CITY_OPTIONS.find(c => c.key === key)?.label ?? 'Kuala Lumpur';
+  return CITY_OPTIONS.find(c => c.key === key)?.label ?? '吉隆坡';
 }
 
 export interface ListingItem {

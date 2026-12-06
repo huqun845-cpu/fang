@@ -40,7 +40,7 @@ export function AskBox() {
         <h1>一句话找房</h1>
         <p>用中文说你要什么，直接从后台已经采集好的房源里秒回。长租、买房每天全量扫一遍、每小时扫一遍最新房源；日租用最近一次采集。</p>
       </div>
-      <Link className="btn btn-ghost" href="/stays/settings">设置 · Key / Telegram</Link>
+      <Link className="btn btn-ghost" href="/stays/settings">设置 · 密钥 / Telegram</Link>
     </div>
 
     <Card className="stays-form">
@@ -103,7 +103,7 @@ export function AskBox() {
       <aside className="stays-side">
         <Card>
           <div className="card-heading"><strong>后台采集</strong></div>
-          {stats.data && !stats.data.configured && <p className="stays-error">还没填 Firecrawl key，<Link href="/stays/settings">去设置</Link>。</p>}
+          {stats.data && !stats.data.configured && <p className="stays-error">还没填 Firecrawl 密钥，<Link href="/stays/settings">去设置</Link>。</p>}
           <p className="stays-hint">库里在挂房源 {total.toLocaleString('en-MY')} 套 · 城市 {stats.data?.config.cities.map(c => CITY_ZH[c] ?? c).join('、')} · 每 {stats.data?.config.full_hours} 小时全量、每 {stats.data?.config.fresh_minutes} 分钟增量</p>
           {last && <div className="stays-log">
             <div>上次{last.kind === 'full' ? '全量' : '增量'}：{new Date(last.started_at).toLocaleString('zh-CN', {timeZone: 'Asia/Kuala_Lumpur'})}{last.finished_at ? '' : '（进行中）'}</div>

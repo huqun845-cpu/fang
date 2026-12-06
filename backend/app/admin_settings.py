@@ -25,9 +25,9 @@ async def check_firecrawl_key(key: str) -> dict:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(CREDIT_URL, headers={"Authorization": f"Bearer {key}"})
     except httpx.HTTPError:
-        return {"ok": None, "detail": "Could not reach Firecrawl to check the key"}
+        return {"ok": None, "detail": "连不上 Firecrawl，暂时无法验证密钥"}
     if r.status_code in (401, 403):
-        return {"ok": False, "detail": "Firecrawl rejected this key"}
+        return {"ok": False, "detail": "Firecrawl 不接受这个密钥"}
     if r.status_code >= 400:
         return {"ok": None, "detail": f"Firecrawl answered {r.status_code}"}
     data = (r.json() or {}).get("data") or {}
@@ -50,11 +50,11 @@ def _verify(store: SecretStore, password: str, new_password: str = "") -> None:
         if store.admin_password_set():
             store.check_admin(password)
         elif not new_password:
-            raise HTTPException(status_code=400, detail="Choose an admin password first")
+            raise HTTPException(status_code=400, detail="请先设置管理密码")
     except AdminAuthError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     if new_password and len(new_password) < 8:
-        raise HTTPException(status_code=400, detail="The admin password needs at least 8 characters")
+        raise HTTPException(status_code=400, detail="管理密码至少 8 位")
 
 
 def _set_password(store: SecretStore, new_password: str) -> None:
@@ -83,7 +83,7 @@ async def set_firecrawl(body: KeyUpdate, store: Store):
     key = body.key.strip()
     result = await check_firecrawl_key(key)
     if result["ok"] is False:
-        raise HTTPException(status_code=400, detail="Firecrawl rejected this key; nothing was saved")
+        raise HTTPException(status_code=400, detail="Firecrawl 不接受这个密钥，没有保存")
     if body.new_admin_password:
         _set_password(store, body.new_admin_password)
     store.set_key("firecrawl", key)
@@ -113,11 +113,11 @@ async def set_telegram(body: TelegramUpdate, store: Store):
         me = await telegram_call(token, "getMe")
         chat = body.chat_id.strip() or await find_chat_id(token)
     except (httpx.HTTPError, RuntimeError, ValueError) as exc:
-        raise HTTPException(status_code=400, detail=f"Telegram did not accept this bot token: {exc}") from exc
+        raise HTTPException(status_code=400, detail=f"Telegram 不接受这个机器人令牌：{exc}") from exc
     if not chat:
         bot = (me.get("result") or {}).get("username", "your bot")
         raise HTTPException(status_code=400,
-                            detail=f"Send any message to @{bot} in Telegram first, then save again")
+                            detail=f"请先在 Telegram 里给 @{bot} 发一句话，再保存一次")
     if body.new_admin_password:
         _set_password(store, body.new_admin_password)
     store.set_key("telegram_bot_token", token)
@@ -131,10 +131,10 @@ async def test_telegram(body: AdminAuth, store: Store):
     _verify(store, body.admin_password)
     send = configured_sender()
     if send is None:
-        raise HTTPException(status_code=400, detail="Telegram is not set up yet")
+        raise HTTPException(status_code=400, detail="还没接好 Telegram")
     error = await send("找房系统：Telegram 提醒已接通。降价、新房源会发到这里。")
     if error:
-        raise HTTPException(status_code=502, detail=f"Telegram refused the message: {error}")
+        raise HTTPException(status_code=502, detail=f"Telegram 拒收了这条消息：{error}")
     return {"sent": True}
 
 

@@ -83,7 +83,7 @@ export interface HistoryPoint {observed_at: string; per_night: number; total: nu
 export function watchFromFilters(f: StayFilterState, checkIn: string, checkOuts: string[], everyHours: number | null) {
   const max = parseFloat(f.max_per_night.replace(/[^\d.]/g, ''));
   return {
-    name: `${checkIn.slice(5)} ${f.bedrooms.length ? f.bedrooms.map(b => (b === 4 ? '4+' : b)).join('/') + 'BR' : 'any BR'} · ${f.max_station_m >= 100000 ? 'any distance' : `≤${f.max_station_m} m`}`,
+    name: `${checkIn.slice(5)} ${f.bedrooms.length ? f.bedrooms.map(b => (b === 4 ? '4+' : b)).join('/') + ' 房' : '房数不限'} · ${f.max_station_m >= 100000 ? '距离不限' : `≤${f.max_station_m} 米`}`,
     check_in: checkIn, check_outs: f.check_out ? [f.check_out] : checkOuts, bedrooms: f.bedrooms,
     platforms: f.platform.length ? f.platform : ['booking', 'airbnb', 'agoda'],
     max_station_m: f.max_station_m >= 100000 ? null : f.max_station_m,

@@ -6,6 +6,7 @@ import {BedDouble, Bath, Maximize2, MapPin} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {ConnectionState} from '@/components/data/connection-state';
 import {Card, EmptyState, Badge} from '@/components/ui/primitives';
+import {featureLabel, listedLabel} from '@/lib/i18n';
 import {cityLabel, median, pricePerSqft, type ListingItem, type SearchResponse} from '@/lib/search/criteria';
 
 const rm = (n: number) => `RM ${Math.round(n).toLocaleString('en-MY')}`;
@@ -50,28 +51,28 @@ export function SearchResults() {
   return <main className="public-content">
     <div className="page-title">
       <div>
-        <h1>{buy ? 'Homes for sale' : 'Homes for rent'} in {cityLabel(params.get('city'))}</h1>
-        <p>{[params.get('min_price') && `from ${rm(+params.get('min_price')!)}`, params.get('max_price') && `up to ${rm(+params.get('max_price')!)}`, params.get('bedrooms') && `${params.get('bedrooms')}+ bedrooms`, params.get('keyword')].filter(Boolean).join(' · ') || 'Any budget · any layout'}</p>
+        <h1>{cityLabel(params.get('city'))}{buy ? '买房' : '租房'}</h1>
+        <p>{[params.get('min_price') && `${rm(+params.get('min_price')!)} 起`, params.get('max_price') && `最高 ${rm(+params.get('max_price')!)}`, params.get('bedrooms') && `${params.get('bedrooms')} 房及以上`, params.get('keyword')].filter(Boolean).join(' · ') || '预算不限 · 房型不限'}</p>
       </div>
-      <Badge tone="blue">LIVE FROM PORTALS</Badge>
+      <Badge tone="blue">各网站实时数据</Badge>
     </div>
-    {q.isError && <ConnectionState resource="live search API"/>}
+    {q.isError && <ConnectionState resource="实时搜索接口"/>}
     <div className="stats-grid">
-      <Card><span className="stat-label">Matching listings</span><div className="stat-value">{q.data ? items.length : '—'}</div><div className="stat-foot">{q.data ? `from ${new Set(items.map(x => x.source)).size} portals` : 'Waiting for results'}</div></Card>
-      <Card><span className="stat-label">Lowest price</span><div className="stat-value">{prices.length ? rm(Math.min(...prices)) : '—'}</div><div className="stat-foot">{buy ? 'Asking price' : 'Per month'}</div></Card>
-      <Card><span className="stat-label">Median price</span><div className="stat-value">{med != null ? rm(med) : '—'}</div><div className="stat-foot">Half the listings are below this</div></Card>
-      <Card><span className="stat-label">Average per sq ft</span><div className="stat-value">{psfs.length ? `RM ${(psfs.reduce((a, b) => a + b, 0) / psfs.length).toFixed(buy ? 0 : 2)}` : '—'}</div><div className="stat-foot">{psfs.length} listings show floor area</div></Card>
+      <Card><span className="stat-label">符合条件</span><div className="stat-value">{q.data ? items.length : '—'}</div><div className="stat-foot">{q.data ? `来自 ${new Set(items.map(x => x.source)).size} 个网站` : '等待结果'}</div></Card>
+      <Card><span className="stat-label">最低价</span><div className="stat-value">{prices.length ? rm(Math.min(...prices)) : '—'}</div><div className="stat-foot">{buy ? '叫价' : '每月'}</div></Card>
+      <Card><span className="stat-label">中位价</span><div className="stat-value">{med != null ? rm(med) : '—'}</div><div className="stat-foot">一半房源比这个便宜</div></Card>
+      <Card><span className="stat-label">平均每平方尺</span><div className="stat-value">{psfs.length ? `RM ${(psfs.reduce((a, b) => a + b, 0) / psfs.length).toFixed(buy ? 0 : 2)}` : '—'}</div><div className="stat-foot">{psfs.length} 套标了面积</div></Card>
     </div>
     <div className="results-layout">
       <section className="results-list">
         <div className="results-toolbar">
           <div className="chip-row">
-            <button className={`chip ${area ? '' : 'chip-on'}`} onClick={() => setArea('')}>All</button>
+            <button className={`chip ${area ? '' : 'chip-on'}`} onClick={() => setArea('')}>全部</button>
             {districts.map(([d, n]) => <button key={d} className={`chip ${area === d ? 'chip-on' : ''}`} onClick={() => setArea(area === d ? '' : d)}>{d} <i>{n}</i></button>)}
           </div>
-          <select aria-label="Sort" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
-            <option value="price">Price: low to high</option><option value="price_desc">Price: high to low</option>
-            <option value="psf">Lowest price per sq ft</option><option value="size">Largest floor area</option>
+          <select aria-label="排序" value={sort} onChange={e => setSort(e.target.value as typeof sort)}>
+            <option value="price">价格从低到高</option><option value="price_desc">价格从高到低</option>
+            <option value="psf">每平方尺最便宜</option><option value="size">面积最大</option>
           </select>
         </div>
         {items.length ? items.map(s => {
@@ -79,32 +80,32 @@ export function SearchResults() {
           return <Card key={s.url} className="stay-card">
             <div className="stay-image"><span>{s.source}</span></div>
             <div className="stay-info">
-              <div className="badge-row">{s.features.map(f => <Badge key={f} tone="green">{f}</Badge>)}<Badge>{s.source}</Badge></div>
+              <div className="badge-row">{s.features.map(f => <Badge key={f} tone="green">{featureLabel(f)}</Badge>)}<Badge>{s.source}</Badge></div>
               <h3>{s.name}</h3>
               {s.area && s.area !== s.name && <p><MapPin size={13}/> {s.area}</p>}
               <small className="spec-row">
-                {s.bedrooms && <span><BedDouble size={13}/> {s.bedrooms} bed</span>}
-                {s.bathrooms && <span><Bath size={13}/> {s.bathrooms} bath</span>}
-                {s.size_sqft && <span><Maximize2 size={13}/> {Math.round(s.size_sqft).toLocaleString('en-MY')} sq ft</span>}
+                {s.bedrooms && <span><BedDouble size={13}/> {s.bedrooms} 房</span>}
+                {s.bathrooms && <span><Bath size={13}/> {s.bathrooms} 卫</span>}
+                {s.size_sqft && <span><Maximize2 size={13}/> {Math.round(s.size_sqft).toLocaleString('en-MY')} 平方尺</span>}
               </small>
-              <div className="stay-price">{rm(s.price)}{buy ? '' : ' / month'}{psf ? <span className="psf"> · RM {psf.toFixed(buy ? 0 : 2)} psf</span> : null}</div>
-              {s.listed && <small>{s.listed}</small>}
-              {safeUrl(s.url) && <a className="source-link" href={safeUrl(s.url)} target="_blank" rel="noreferrer">Open original listing ↗</a>}
+              <div className="stay-price">{rm(s.price)}{buy ? '' : ' / 月'}{psf ? <span className="psf"> · 每平方尺 RM {psf.toFixed(buy ? 0 : 2)}</span> : null}</div>
+              {s.listed && <small>{listedLabel(s.listed)}</small>}
+              {safeUrl(s.url) && <a className="source-link" href={safeUrl(s.url)} target="_blank" rel="noreferrer">打开原帖 ↗</a>}
             </div>
           </Card>;
-        }) : <EmptyState title={q.isLoading ? 'Reading the property portals…' : q.isError ? 'Search service unavailable' : 'No matching listings'} detail={q.isLoading ? 'All sites are read at the same time, at most about 45 seconds. Repeat searches are instant for 10 minutes.' : q.isError ? 'Check that the backend is running and FIRECRAWL_API_KEY is set.' : 'Try a wider budget, fewer bedrooms or no area keyword.'}/>}
+        }) : <EmptyState title={q.isLoading ? '正在读取各房产网站…' : q.isError ? '搜索服务暂不可用' : '没有符合条件的房源'} detail={q.isLoading ? '所有网站同时读取，最多约 45 秒。10 分钟内重复搜索会秒出。' : q.isError ? '请检查后端是否在运行，以及是否设置了 Firecrawl 密钥。' : '试试放宽预算、减少卧室数，或去掉区域关键词。'}/>}
       </section>
       <Card className="map-panel">
-        <div className="card-heading"><b>Source status</b><span>This search</span></div>
+        <div className="card-heading"><b>各网站情况</b><span>本次搜索</span></div>
         <table className="data-table">
-          <thead><tr><th>Portal</th><th>Matched</th><th></th></tr></thead>
+          <thead><tr><th>网站</th><th>符合</th><th></th></tr></thead>
           <tbody>{(q.data?.sources ?? []).map(src => <tr key={src.site}>
-            <td><b>{src.site}</b><br/><small style={{color: '#8d99aa'}}>{src.scraped ? (src.server_filters ? `Filtered by ${src.server_filters}` : 'Filtered after reading') : 'Login required, link only'}</small></td>
-            <td>{!src.scraped ? <Badge>link</Badge> : src.error ? <Badge tone="red">not read</Badge> : <Badge tone="green">{`${src.matched} of ${src.read}`}</Badge>}</td>
-            <td><a className="source-link" href={src.url} target="_blank" rel="noreferrer">Open ↗</a></td>
+            <td><b>{src.site}</b><br/><small style={{color: '#8d99aa'}}>{src.scraped ? (src.server_filters ? `网站端筛选：${src.server_filters}` : '读取后筛选') : '需要登录，只给链接'}</small></td>
+            <td>{!src.scraped ? <Badge>链接</Badge> : src.error ? <Badge tone="red">没读到</Badge> : <Badge tone="green">{`${src.read} 套里 ${src.matched} 套`}</Badge>}</td>
+            <td><a className="source-link" href={src.url} target="_blank" rel="noreferrer">打开 ↗</a></td>
           </tr>)}</tbody>
         </table>
-        {!q.data && <div className="empty"><strong>{q.isLoading ? 'Searching…' : 'No search yet'}</strong></div>}
+        {!q.data && <div className="empty"><strong>{q.isLoading ? '搜索中…' : '还没有搜索'}</strong></div>}
       </Card>
     </div>
   </main>;

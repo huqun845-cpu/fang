@@ -1,1 +1,1 @@
-export const env = { apiBaseUrl: process.env.API_BASE_URL ?? 'http://localhost:8000', appName: process.env.NEXT_PUBLIC_APP_NAME ?? 'KL Stay Finder AI', authCookieName: process.env.AUTH_COOKIE_NAME ?? 'ksf_session' };
+export const env = { apiBaseUrl: process.env.API_BASE_URL ?? 'http://localhost:8000', appName: process.env.NEXT_PUBLIC_APP_NAME ?? '马来西亚找房助手', authCookieName: process.env.AUTH_COOKIE_NAME ?? 'ksf_session' };
