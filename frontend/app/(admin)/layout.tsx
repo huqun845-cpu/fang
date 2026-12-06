@@ -1,0 +1,1 @@
+import type {ReactNode} from 'react';import {AdminShell} from '@/components/layout/admin-shell';import {AccessGate} from '@/components/auth/access-gate';export default function Layout({children}:{children:ReactNode}){return <AdminShell><AccessGate>{children}</AccessGate></AdminShell>}

@@ -1,0 +1,2 @@
+import {AlertCircle} from 'lucide-react';import {Card} from '@/components/ui/primitives';
+export function ConnectionState({resource='backend API'}:{resource?:string}){return <Card className="connection"><AlertCircle size={18}/><div><b>Waiting for live {resource}</b><p>Connect the backend and configure API_BASE_URL. This view will display verified records when the service is available. No sample inventory is being presented as live data.</p></div></Card>}

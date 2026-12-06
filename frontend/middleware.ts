@@ -1,0 +1,4 @@
+import {NextRequest,NextResponse} from 'next/server';
+// UI route protection only. The backend must independently enforce every API permission.
+export function middleware(req:NextRequest){const path=req.nextUrl.pathname;if(path.startsWith('/dashboard')||['/properties','/acquisition','/ota','/inventory','/agents','/hosts','/verification','/tasks','/settings'].some(p=>path.startsWith(p))){const token=req.cookies.get(process.env.AUTH_COOKIE_NAME??'ksf_session')?.value;if(!token){const url=new URL('/login',req.url);url.searchParams.set('next',path);return NextResponse.redirect(url);}}return NextResponse.next();}
+export const config={matcher:['/dashboard/:path*','/properties/:path*','/acquisition/:path*','/ota/:path*','/inventory/:path*','/agents/:path*','/hosts/:path*','/verification/:path*','/tasks/:path*','/settings/:path*']};

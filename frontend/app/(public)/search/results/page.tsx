@@ -1,0 +1,1 @@
+import {Suspense} from 'react';import {SearchResults} from '@/components/search/search-results';export default function Results(){return <Suspense fallback={<main className="public-content">Loading search...</main>}><SearchResults/></Suspense>}
