@@ -92,7 +92,7 @@ export function SearchResults() {
               {safeUrl(s.url) && <a className="source-link" href={safeUrl(s.url)} target="_blank" rel="noreferrer">Open original listing ↗</a>}
             </div>
           </Card>;
-        }) : <EmptyState title={q.isLoading ? 'Reading the property portals…' : q.isError ? 'Search service unavailable' : 'No matching listings'} detail={q.isLoading ? 'This usually takes 20 to 60 seconds.' : q.isError ? 'Check that the backend is running and FIRECRAWL_API_KEY is set.' : 'Try a wider budget, fewer bedrooms or no area keyword.'}/>}
+        }) : <EmptyState title={q.isLoading ? 'Reading the property portals…' : q.isError ? 'Search service unavailable' : 'No matching listings'} detail={q.isLoading ? 'All sites are read at the same time, at most about 45 seconds. Repeat searches are instant for 10 minutes.' : q.isError ? 'Check that the backend is running and FIRECRAWL_API_KEY is set.' : 'Try a wider budget, fewer bedrooms or no area keyword.'}/>}
       </section>
       <Card className="map-panel">
         <div className="card-heading"><b>Source status</b><span>This search</span></div>

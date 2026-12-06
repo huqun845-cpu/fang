@@ -48,6 +48,7 @@ Run tests: `pytest`
 
 - Parameters: `city` (kl, sel, cyb, pen, jb, srb, mlk, kk, kch), `deal` (rent or buy), `property_type` (any, condo, landed, room), `min_price`, `max_price`, `bedrooms`, `keyword`, `deep` (also read page 2).
 - Pages are fetched through Firecrawl. Set `FIRECRAWL_API_KEY` in `.env`; without it the endpoint answers 503.
+- Speed: all sites (and page 2 in deep mode) are read at the same time. A site that does not answer within 45 seconds is skipped, not retried, and the same search repeated within 10 minutes is served from memory.
 - Each response has a `sources` table: the URL read, how many cards were read and kept, which filters the site applied itself, and any error.
 - Results are discovered listings, not verified availability. Prices are as shown on the portal (monthly rent or asking price in RM).
 - Source policy: this reads public pages. Before commercial use, confirm each portal's terms or move to an authorized feed, as ARCHITECTURE.md requires for supplier adapters.

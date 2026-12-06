@@ -1,11 +1,23 @@
 """Collector tests. Fixtures are synthetic markdown shaped like each portal's search page."""
 import asyncio
+import time
 
+import httpx
+import pytest
 from app.api import get_fetcher
+from app.collector import service
 from app.collector.parser import parse_listings
 from app.collector.service import run_search
 from app.collector.sites import SearchCriteria, build_queries
 from app.main import app
+
+
+@pytest.fixture(autouse=True)
+def _empty_search_cache():
+    service._cache.clear()
+    yield
+    service._cache.clear()
+
 
 BR = "\\\\\n\\\\\n"  # how Firecrawl renders line breaks inside a link
 
@@ -99,3 +111,39 @@ def test_search_endpoint_without_key_returns_503(client):
 def test_search_rejects_unknown_city(client):
     app.dependency_overrides[get_fetcher] = lambda: None
     assert client.get("/api/v1/search?city=xx").status_code == 422
+
+
+def test_repeat_search_is_served_from_cache():
+    calls = []
+
+    async def fake_fetch(url: str) -> str:
+        calls.append(url)
+        return PROPERTYGURU if "propertyguru" in url else ""
+
+    c = SearchCriteria(city="kl", max_price=3000)
+    first = asyncio.run(run_search(c, fake_fetch))
+    n = len(calls)
+    assert asyncio.run(run_search(c, fake_fetch)) == first and len(calls) == n
+
+
+def test_timeout_is_not_retried():
+    calls = []
+
+    async def slow_fetch(url: str) -> str:
+        calls.append(url)
+        raise httpx.ReadTimeout("slow")
+
+    out = asyncio.run(run_search(SearchCriteria(city="kl"), slow_fetch))
+    scraped = [s for s in out["sources"] if s["scraped"]]
+    assert len(calls) == len(scraped) and all(s["error"] == "ReadTimeout" for s in scraped)
+
+
+def test_deep_search_reads_pages_at_the_same_time():
+    async def fake_fetch(url: str) -> str:
+        await asyncio.sleep(0.2)
+        return PROPERTYGURU if "propertyguru" in url else ""
+
+    start = time.monotonic()
+    out = asyncio.run(run_search(SearchCriteria(city="kl", deep=True), fake_fetch))
+    assert time.monotonic() - start < 0.35  # page 1 and page 2 together, not one after the other
+    assert next(s for s in out["sources"] if s["site"] == "PropertyGuru")["read"] == 4

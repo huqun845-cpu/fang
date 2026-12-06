@@ -1,6 +1,7 @@
 """Run a live search across the portals and merge the results."""
 import asyncio
 import re
+import time
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -17,7 +18,7 @@ class CollectorNotConfigured(RuntimeError):
     pass
 
 
-def firecrawl_fetcher(api_key: str, timeout: float = 75.0) -> Fetcher:
+def firecrawl_fetcher(api_key: str, timeout: float = 45.0) -> Fetcher:
     """Fetch a page's markdown through the Firecrawl scrape API."""
     if not api_key:
         raise CollectorNotConfigured("FIRECRAWL_API_KEY is not set")
@@ -81,14 +82,32 @@ async def _fetch_with_retry(fetch: Fetcher, url: str) -> str:
             if not md or re.search(r"Page not found|Error code 404", md[:600], re.IGNORECASE):
                 raise LookupError("empty page")
             return md
-        except LookupError:
-            raise
-        except FETCH_ERRORS as exc:  # network or provider error: retry once
+        except (LookupError, httpx.TimeoutException, TimeoutError):
+            raise  # a slow site will not get faster on a second try
+        except FETCH_ERRORS as exc:  # quick network or provider error: retry once
             last = exc
     raise last or LookupError("fetch failed")
 
 
+CACHE_SECONDS = 600
+_cache: dict[str, tuple[float, dict]] = {}
+
+
 async def run_search(c: SearchCriteria, fetch: Fetcher) -> dict:
+    """Search all sources at once; repeat searches within 10 minutes come from memory."""
+    key = c.model_dump_json()
+    hit = _cache.get(key)
+    if hit and time.monotonic() - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    result = await _run_search(c, fetch)
+    if any(s["read"] for s in result["sources"]):
+        _cache[key] = (time.monotonic(), result)
+        if len(_cache) > 200:
+            _cache.pop(next(iter(_cache)))
+    return result
+
+
+async def _run_search(c: SearchCriteria, fetch: Fetcher) -> dict:
     pages = 2 if c.deep else 1
     first = build_queries(c, 1)
 
@@ -100,13 +119,17 @@ async def run_search(c: SearchCriteria, fetch: Fetcher) -> dict:
         error = None
         urls = [q.url] + ([next(x.url for x in build_queries(c, 2) if x.site == q.site)]
                           if pages > 1 and q.paginated else [])
-        for url in urls:
-            try:
-                parsed = parse_listings(await _fetch_with_retry(fetch, url), q.site)
-                read += len(parsed)
-                found += [p for p in parsed if keep(p, c)]
-            except (*FETCH_ERRORS, LookupError) as exc:
-                error = type(exc).__name__
+        pages_md = await asyncio.gather(*(_fetch_with_retry(fetch, u) for u in urls),
+                                        return_exceptions=True)
+        for md in pages_md:
+            if isinstance(md, BaseException):
+                if not isinstance(md, (*FETCH_ERRORS, LookupError)):
+                    raise md
+                error = type(md).__name__
+                continue
+            parsed = parse_listings(md, q.site)
+            read += len(parsed)
+            found += [p for p in parsed if keep(p, c)]
         return q, found, read, (error if not read else None)
 
     results = await asyncio.gather(*(one(q) for q in first))
