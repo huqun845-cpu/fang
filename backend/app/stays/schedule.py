@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 from app.stays.alexandria import Caller
 from app.stays.jobs import JobStore
@@ -20,6 +20,7 @@ class ScheduleCreate(BaseModel):
     """Either fixed dates (check_in + check_outs) or rolling ones (days_ahead + nights)."""
     name: str = Field(default="", max_length=80)
     every_hours: int = Field(default=24, ge=1, le=24 * 7)
+    adaptive: bool = True   # run more often as check-in gets closer (every_hours is then ignored)
     area: str = "kuala-lumpur"
     check_in: date | None = None
     check_outs: list[date] = Field(default_factory=list, max_length=4)
@@ -58,12 +59,40 @@ class Schedule(ScheduleCreate):
     last_job_id: str = ""
     job_ids: list[str] = Field(default_factory=list)
 
+    @computed_field
+    @property
+    def interval_minutes(self) -> int:
+        """How often it runs right now (it changes as check-in approaches when adaptive)."""
+        return int(self.interval(datetime.now(UTC)).total_seconds() // 60)
+
+    def interval(self, now: datetime) -> timedelta:
+        if not self.adaptive:
+            return timedelta(hours=self.every_hours)
+        if self.check_in is not None:
+            days = (self.check_in - today_kl(now)).days
+        else:
+            days = self.days_ahead or 0
+        return adaptive_interval(days)
+
     def due(self, now: datetime) -> bool:
         if not self.active:
             return False
         if self.check_in is not None and self.check_in < today_kl(now):
             return False   # the stay has started; nothing left to price
-        return self.last_run_at is None or now - self.last_run_at >= timedelta(hours=self.every_hours)
+        return self.last_run_at is None or now - self.last_run_at >= self.interval(now)
+
+
+# Days before check-in -> how often to re-price. Prices barely move months out and change by the
+# hour in the last two days, so spending credits close to the date buys the most information.
+ADAPTIVE_TIERS = ((30, timedelta(hours=12)), (7, timedelta(hours=4)), (1, timedelta(hours=1)))
+LAST_MINUTE = timedelta(minutes=30)
+
+
+def adaptive_interval(days_to_check_in: int) -> timedelta:
+    for more_than, every in ADAPTIVE_TIERS:
+        if days_to_check_in > more_than:
+            return every
+    return LAST_MINUTE
 
 
 def today_kl(now: datetime | None = None) -> date:

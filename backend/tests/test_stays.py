@@ -240,7 +240,7 @@ def test_api_without_key_is_503(client):
 
 def test_schedule_rolling_dates_and_due(tmp_path):
     store = ScheduleStore(tmp_path)
-    s = store.add(ScheduleCreate(days_ahead=1, nights=[3, 4], every_hours=12))
+    s = store.add(ScheduleCreate(days_ahead=1, nights=[3, 4], every_hours=12, adaptive=False))
     q = s.query_for(date(2026, 12, 7))
     assert q.check_in == date(2026, 12, 8) and q.check_outs == [date(2026, 12, 11), date(2026, 12, 12)]
     now = datetime(2026, 12, 7, tzinfo=UTC)
@@ -281,3 +281,27 @@ def test_schedule_api(stays_api):
     assert [s["id"] for s in client.get("/api/v1/stays/schedules").json()] == [sid]
     assert client.delete(f"/api/v1/stays/schedules/{sid}").status_code == 204
     assert client.delete(f"/api/v1/stays/schedules/{sid}").status_code == 404
+
+
+def test_adaptive_schedule_runs_more_often_near_check_in(tmp_path):
+    from app.stays.schedule import ScheduleStore, adaptive_interval
+
+    assert adaptive_interval(60) == timedelta(hours=12)
+    assert adaptive_interval(14) == timedelta(hours=4)
+    assert adaptive_interval(3) == timedelta(hours=1)
+    assert adaptive_interval(1) == timedelta(minutes=30)
+    from app.stays.schedule import today_kl
+
+    now = datetime.now(UTC)
+    t = today_kl(now)
+    d = timedelta
+    store = ScheduleStore(tmp_path)
+    far = store.add(ScheduleCreate(check_in=t + d(days=90), check_outs=[t + d(days=93)]))
+    near = store.add(ScheduleCreate(check_in=t + d(days=1), check_outs=[t + d(days=3)]))
+    fixed = store.add(ScheduleCreate(check_in=t + d(days=1), check_outs=[t + d(days=3)],
+                                     adaptive=False, every_hours=24))
+    for s in (far, near, fixed):
+        s.last_run_at = now - timedelta(minutes=45)
+    assert near.due(now) and not far.due(now) and not fixed.due(now)
+    assert far.interval(now) == timedelta(hours=12)
+    assert "interval_minutes" in near.model_dump()

@@ -26,7 +26,7 @@ export interface Job {
 }
 export interface StaysPage {job: Job; total: number; items: Stay[]}
 export interface Schedule extends Partial<StayQuery> {
-  id: string; name: string; every_hours: number; check_in: string; check_outs: string[]; days_ahead: number | null;
+  id: string; name: string; every_hours: number; adaptive?: boolean; interval_minutes?: number; check_in: string; check_outs: string[]; days_ahead: number | null;
   nights: number[]; active: boolean; last_run_at: string | null; last_job_id: string;
 }
 

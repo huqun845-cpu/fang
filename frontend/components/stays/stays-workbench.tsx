@@ -29,7 +29,7 @@ export function StaysWorkbench() {
   const [platforms, setPlatforms] = useState<Platform[]>(['booking', 'airbnb', 'agoda']);
   const [maxCalls, setMaxCalls] = useState(400);
   const [repeat, setRepeat] = useState(false);
-  const [everyHours, setEveryHours] = useState(24);
+  const [everyHours, setEveryHours] = useState(0);  // 0 = automatic: more often as check-in gets closer
   const [jobId, setJobId] = useState('');
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState<StayFilterState>({
@@ -64,7 +64,7 @@ export function StaysWorkbench() {
   const start = useMutation({
     mutationFn: async () => {
       if (repeat) {
-        await apiFetch<Schedule>('/api/v1/stays/schedules', {method: 'POST', body: JSON.stringify({...queryBody, every_hours: everyHours})});
+        await apiFetch<Schedule>('/api/v1/stays/schedules', {method: 'POST', body: JSON.stringify({...queryBody, every_hours: everyHours || 24, adaptive: everyHours === 0})});
         return null;
       }
       return apiFetch<Job>('/api/v1/stays/jobs', {method: 'POST', body: JSON.stringify(queryBody)});
@@ -122,6 +122,7 @@ export function StaysWorkbench() {
         <div className="stays-form-row">
           <label className="deep-toggle"><input type="checkbox" checked={repeat} onChange={e => setRepeat(e.target.checked)}/> <Repeat size={13}/> Keep collecting every</label>
           <select aria-label="Repeat interval" value={everyHours} onChange={e => setEveryHours(+e.target.value)} disabled={!repeat}>
+            <option value={0}>auto (12 h far out → 30 min near check-in)</option>
             {[6, 12, 24, 48].map(h => <option key={h} value={h}>{h} hours</option>)}
           </select>
           <span className="stays-hint">About {estimate} provider calls per run (capped at {maxCalls}).{repeat ? ' The first run starts within a minute; repeats stop once check-in has passed.' : ''}</span>
@@ -202,7 +203,7 @@ export function StaysWorkbench() {
           <div className="card-heading"><b>Repeating collections</b><span>Run by the server</span></div>
           {(schedules.data ?? []).map(s => <div key={s.id} className="stays-run">
             <b>{s.check_in ? `${s.check_in.slice(5)} → ${s.check_outs.map(c => c.slice(5)).join(' / ')}` : `${s.days_ahead} days ahead, ${s.nights.join('/')} nights`}</b>
-            <small>Every {s.every_hours} h · last {s.last_run_at ? new Date(s.last_run_at).toLocaleString() : 'not yet'}</small>
+            <small>Every {formatInterval(s.interval_minutes ?? s.every_hours * 60)}{s.adaptive ? ' (auto)' : ''} · last {s.last_run_at ? new Date(s.last_run_at).toLocaleString() : 'not yet'}</small>
             <button className="icon-btn" aria-label="Delete repeating collection" onClick={() => remove.mutate(s.id)}><Trash2 size={14}/></button>
           </div>)}
           {!schedules.data?.length && <small className="stays-hint">Tick “Keep collecting” to refresh prices on a timer.</small>}
@@ -285,4 +286,8 @@ function PriceHistory({stay, checkIn, checkOut}: {stay: Stay; checkIn: string; c
     <svg viewBox="0 0 220 48" role="img" aria-label="Price per night over time"><polyline points={sparkline(pts, 220, 48)} fill="none" stroke="var(--blue)" strokeWidth="2"/></svg>
     <small className="stays-hint">{pts.length} checks · now {rm(last)} · low {rm(lo)} · high {rm(hi)}{last <= lo ? ' · lowest seen' : ''}</small>
   </div>;
+}
+
+function formatInterval(minutes: number) {
+  return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60)} h`;
 }
