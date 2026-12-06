@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     homes_fresh_minutes: float = 60
     homes_max_pages: int = 3
     homes_max_fetches: int = 300
+    homes_max_details: int = 150  # listing pages read per sweep for coordinates and photos
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

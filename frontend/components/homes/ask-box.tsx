@@ -70,7 +70,7 @@ export function AskBox() {
         </Card>}
         {r && r.items.length > 0 && <div className="stays-grid">
           {r.items.map(item => <article key={item.url} className="card stays-card">
-            {safeUrl(item.photo) && <div className="stays-photo"><img src={safeUrl(item.photo)} alt="" loading="lazy"/></div>}
+            {safeUrl(item.photo) && <div className="stays-photo"><img src={safeUrl(item.photo)} alt="" loading="lazy" referrerPolicy="no-referrer"/></div>}
             <div className="stays-body">
               <div className="stay-price">{priceLabel(item, r.parsed.deal)}</div>
               <strong>{item.name || item.title}</strong>
@@ -85,6 +85,7 @@ export function AskBox() {
               <div className="chip-row">
                 {(item.below_building_pct ?? 0) > 0 && <Badge tone="green">比同楼盘便宜 {item.below_building_pct}%</Badge>}
                 {(item.price_cuts ?? 0) > 0 && <Badge tone="amber"><TrendingDown size={11}/> 降过 {item.price_cuts} 次（原 RM{item.first_price?.toLocaleString('en-MY')}）</Badge>}
+                {item.furnishing && <Badge>{({'fully furnished': '全家具', 'partially furnished': '部分家具', unfurnished: '无家具'} as Record<string, string>)[item.furnishing] ?? item.furnishing}</Badge>}
                 {item.days_listed != null && <Badge>挂了 {item.days_listed} 天</Badge>}
                 {(item.other_sites ?? 0) > 0 && <Badge tone="blue">另有 {item.other_sites} 个网站在挂</Badge>}
               </div>

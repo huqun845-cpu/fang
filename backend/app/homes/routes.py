@@ -26,12 +26,20 @@ def sweep_config() -> dict:
     return {"cities": [c for c in split(settings.homes_cities) if c in CITIES],
             "deals": [d for d in split(settings.homes_deals) if d in ("rent", "buy")],
             "full_hours": settings.homes_full_hours, "fresh_minutes": settings.homes_fresh_minutes,
-            "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches}
+            "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches,
+            "max_details": settings.homes_max_details}
 
 
 def make_fetcher() -> Fetcher | None:
     try:
         return firecrawl_fetcher(firecrawl_key())
+    except CollectorNotConfigured:
+        return None
+
+
+def make_html_fetcher() -> Fetcher | None:
+    try:
+        return firecrawl_fetcher(firecrawl_key(), fmt="rawHtml")
     except CollectorNotConfigured:
         return None
 
@@ -120,7 +128,8 @@ async def start_sweep(body: SweepRequest):
     task = asyncio.create_task(run_sweep(SessionLocal, fetch, kind=body.kind, cities=cities,
                                          deals=deals, max_pages=c["max_pages"],
                                          max_fetches=body.max_fetches or c["max_fetches"],
-                                         send=make_sender()))
+                                         send=make_sender(), fetch_html=make_html_fetcher(),
+                                         max_details=c["max_details"]))
     _running.add(task)
     task.add_done_callback(_running.discard)
     return {"started": True, "kind": body.kind, "cities": cities, "deals": deals}

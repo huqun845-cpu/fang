@@ -32,6 +32,15 @@ class HomeListing(Base):
     psf: Mapped[float | None] = mapped_column(Float)
     features: Mapped[list] = mapped_column(JSON, default=list)
     group_key: Mapped[str] = mapped_column(String(300), index=True, default="")
+    # filled from the listing's own page (or from another listing in the same building)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    photos: Mapped[list | None] = mapped_column(JSON)
+    furnishing: Mapped[str | None] = mapped_column(String(40))
+    station: Mapped[str | None] = mapped_column(String(120))
+    station_line: Mapped[str | None] = mapped_column(String(40))
+    station_m: Mapped[int | None] = mapped_column(Integer)
+    detail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
     active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
@@ -94,5 +103,7 @@ class HomeAlert(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
 
 
+DETAIL_COLUMNS = ["lat", "lon", "photos", "furnishing", "station", "station_line", "station_m",
+                  "detail_at"]
 TABLES = [HomeListing.__table__, HomePrice.__table__, HomeSweep.__table__, HomeWatch.__table__,
           HomeAlert.__table__]

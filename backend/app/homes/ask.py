@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.collector.sites import CITIES
 from app.homes.models import HomeListing
+from app.stays.geo import walk_minutes
 
 CITY_WORDS = [
     ("cyb", r"赛城|cyberjaya|布城|putrajaya"),
@@ -41,6 +42,7 @@ UNIT = {"万": 10_000, "w": 10_000, "k": 1_000, "千": 1_000, "百万": 1_000_00
         "mil": 1_000_000}
 CITY_ZH = {"kl": "吉隆坡", "sel": "雪兰莪", "cyb": "赛城", "pen": "槟城", "jb": "新山", "srb": "芙蓉",
            "mlk": "马六甲", "kk": "亚庇", "kch": "古晋"}
+NEAR_RAIL_M = 1000
 _NUM = r"(\d+(?:\.\d+)?)\s*(百万|万|千|mil|w|k|m)?"
 
 
@@ -174,7 +176,10 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
             "price": r.price, "first_price": r.first_price, "price_cuts": r.price_cuts,
             "bedrooms": r.bedrooms, "bathrooms": r.bathrooms, "size_sqft": r.size_sqft, "psf": r.psf,
             "features": r.features, "days_listed": (datetime.now(UTC) - first).days,
-            "below_building_pct": below, "other_sites": others}
+            "below_building_pct": below, "other_sites": others,
+            "photo": (r.photos or [None])[0], "photos": r.photos or [], "furnishing": r.furnishing,
+            "lat": r.lat, "lon": r.lon, "station": r.station, "station_line": r.station_line,
+            "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station_m is not None else None}
 
 
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
@@ -190,12 +195,14 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
     for k in p.keywords:
         like = f"%{k}%"
         s = s.where(or_(HomeListing.name.ilike(like), HomeListing.area.ilike(like),
-                        HomeListing.title.ilike(like)))
+                        HomeListing.title.ilike(like), HomeListing.station.ilike(like)))
     rows = db.scalars(s.limit(2000)).all()
-    if p.near_rail:
-        rows = [r for r in rows if "near rail" in (r.features or [])] or rows
+    if p.near_rail:  # measured distance where we know it, the listing's own words otherwise
+        rows = [r for r in rows if (r.station_m is not None and r.station_m <= NEAR_RAIL_M)
+                or (r.station_m is None and "near rail" in (r.features or []))]
     if p.furnished:
-        rows = [r for r in rows if "fully furnished" in (r.features or [])] or rows
+        rows = [r for r in rows if r.furnishing == "fully furnished"
+                or (r.furnishing is None and "fully furnished" in (r.features or []))]
     if p.property_type == "room":
         rows = [r for r in rows if r.source == "iBilik" or "room" in (r.title or "").lower()] or rows
     # one entry per unit across sites: the cheapest
@@ -230,6 +237,8 @@ def summarize(p: Parsed, items: list[dict], total: int) -> str:
         pick += f"，比同楼盘便宜 {top['below_building_pct']}%"
     if top.get("price_cuts"):
         pick += f"，降过 {top['price_cuts']} 次价"
+    if top.get("station") and top.get("station_m") is not None and top["station_m"] <= 2000:
+        pick += f"，离 {top['station']} 站步行约 {top['walk_min']} 分钟"
     return line + pick + "）。"
 
 

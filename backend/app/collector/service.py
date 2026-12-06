@@ -18,8 +18,8 @@ class CollectorNotConfigured(RuntimeError):
     pass
 
 
-def firecrawl_fetcher(api_key: str, timeout: float = 45.0) -> Fetcher:
-    """Fetch a page's markdown through the Firecrawl scrape API."""
+def firecrawl_fetcher(api_key: str, timeout: float = 45.0, fmt: str = "markdown") -> Fetcher:
+    """Fetch a page's markdown (or, with fmt="rawHtml", its HTML) through the Firecrawl scrape API."""
     from app.core.config import settings
 
     endpoint = settings.firecrawl_scrape_url or FIRECRAWL_URL
@@ -30,10 +30,10 @@ def firecrawl_fetcher(api_key: str, timeout: float = 45.0) -> Fetcher:
     async def fetch(url: str) -> str:
         async with httpx.AsyncClient(timeout=timeout) as client:
             r = await client.post(endpoint, headers=headers,
-                                  json={"url": url, "formats": ["markdown"], "onlyMainContent": True})
+                                  json={"url": url, "formats": [fmt], "onlyMainContent": fmt == "markdown"})
             r.raise_for_status()
             data = r.json().get("data") or {}
-            return data.get("markdown") or ""
+            return data.get(fmt) or ""
     return fetch
 
 

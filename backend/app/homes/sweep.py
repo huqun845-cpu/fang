@@ -163,7 +163,8 @@ def health_alerts(db: Session, sweep: HomeSweep) -> list[HomeAlert]:
 async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: str = "full",
                     cities: list[str], deals: list[str], max_pages: int = 3,
                     max_fetches: int = 300, concurrency: int = 5,
-                    send: Sender | None = None) -> dict:
+                    send: Sender | None = None, fetch_html: Fetcher | None = None,
+                    max_details: int = 0) -> dict:
     from app.homes.alerts import evaluate_watches, send_alerts
 
     with session_factory() as db:
@@ -201,9 +202,16 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
                     db.execute(update(HomeListing).where(
                         HomeListing.city == city, HomeListing.deal == deal,
                         HomeListing.last_seen < now - GONE_AFTER).values(active=False))
+        db.commit()
+
+    details = 0
+    if fetch_html and max_details > 0:
+        details = await enrich(session_factory, fetch_html, new, max_details, concurrency)
+
+    with session_factory() as db:
         sweep = db.get(HomeSweep, sweep_id)
-        sweep.finished_at, sweep.fetches, sweep.sources = now, budget.used, sources
-        sweep.read, sweep.new, sweep.changed = len(items), len(new), len(drops)
+        sweep.finished_at, sweep.fetches = datetime.now(UTC), budget.used + details
+        sweep.sources, sweep.read, sweep.new, sweep.changed = sources, len(items), len(new), len(drops)
         if budget.left <= 0:
             sweep.error = f"fetch budget of {max_fetches} used up"
         alerts = health_alerts(db, sweep) + evaluate_watches(db, sweep_id, new, drops)
@@ -212,11 +220,83 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
         if send and alerts:
             await send_alerts(db, alerts, send)
             db.commit()
-        summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "read": len(items),
-                   "new": len(new), "price_drops": len(drops), "alerts": len(alerts),
-                   "sources": sources, "error": sweep.error}
+        summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "details": details,
+                   "read": len(items), "new": len(new), "price_drops": len(drops),
+                   "alerts": len(alerts), "sources": sources, "error": sweep.error}
     log.info("homes sweep %s", summary)
     return summary
+
+
+async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: list[str],
+                 limit: int, concurrency: int = 5) -> int:
+    """Read listing pages for coordinates, photos and furnishing: new listings first."""
+    from app.homes.detail import parse_detail
+
+    with session_factory() as db:
+        keys = list(dict.fromkeys(prefer))[:limit]
+        if len(keys) < limit:
+            keys += [k for k in db.scalars(
+                select(HomeListing.key).where(HomeListing.active.is_(True),
+                                              HomeListing.detail_at.is_(None))
+                .order_by(HomeListing.first_seen.desc()).limit(limit * 2)) if k not in keys]
+        keys = keys[:limit]
+        urls = {k: u for k, u in db.execute(select(HomeListing.key, HomeListing.url)
+                                            .where(HomeListing.key.in_(keys)))}
+    sem = asyncio.Semaphore(concurrency)
+
+    async def one(key: str, url: str) -> tuple[str, str | None]:
+        try:
+            async with sem:
+                return key, await _fetch_with_retry(fetch_html, url)
+        except (*FETCH_ERRORS, LookupError) as exc:
+            log.info("homes: detail page failed %s: %s", url, type(exc).__name__)
+            return key, None
+
+    pages = await asyncio.gather(*(one(k, u) for k, u in urls.items()))
+    now = datetime.now(UTC)
+    with session_factory() as db:
+        for key, html in pages:
+            rec = db.get(HomeListing, key)
+            if rec is None or html is None:
+                continue
+            d = parse_detail(html)
+            if d.lat is not None:
+                rec.lat, rec.lon = d.lat, d.lon
+            rec.photos = d.photos or rec.photos
+            rec.furnishing = d.furnishing or rec.furnishing
+            if d.size_sqft and not rec.size_sqft:
+                rec.size_sqft = d.size_sqft
+                rec.psf = round(rec.price / d.size_sqft, 2)
+            rec.detail_at = now
+        db.flush()
+        locate(db)
+        db.commit()
+    return len(urls)
+
+
+def locate(db: Session) -> None:
+    """Borrow coordinates from another listing in the same building, then find the nearest station."""
+    from app.stays.geo import nearest_station
+
+    missing = db.scalars(select(HomeListing).where(HomeListing.lat.is_(None),
+                                                   HomeListing.group_key != "")).all()
+    if missing:
+        known: dict[tuple[str, str], tuple[float, float]] = {}
+        for city, gk, lat, lon in db.execute(select(HomeListing.city, HomeListing.group_key,
+                                                    HomeListing.lat, HomeListing.lon)
+                                             .where(HomeListing.lat.is_not(None),
+                                                    HomeListing.group_key != "")):
+            known.setdefault((city, gk.split("|")[2]), (lat, lon))
+        for rec in missing:
+            hit = known.get((rec.city, rec.group_key.split("|")[2]))
+            if hit:
+                rec.lat, rec.lon = hit
+        db.flush()
+    for rec in db.scalars(select(HomeListing).where(HomeListing.lat.is_not(None),
+                                                    HomeListing.station_m.is_(None))):
+        st, dist = nearest_station(rec.lat, rec.lon)
+        rec.station, rec.station_line, rec.station_m = st.name, st.line, round(dist)
+    db.flush()
 
 
 def last_start(db: Session, kind: str) -> datetime | None:
@@ -240,6 +320,7 @@ def due_kinds(db: Session, full_hours: float, fresh_minutes: float, now: datetim
 
 async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[[], Fetcher | None],
                      sender_factory: Callable[[], Sender | None], cfg: Callable[[], dict],
+                     html_factory: Callable[[], Fetcher | None] | None = None,
                      tick: float = 60) -> None:
     while True:
         try:
@@ -251,7 +332,9 @@ async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[
                 for kind in kinds:
                     await run_sweep(session_factory, fetch, kind=kind, cities=c["cities"],
                                     deals=c["deals"], max_pages=c["max_pages"],
-                                    max_fetches=c["max_fetches"], send=sender_factory())
+                                    max_fetches=c["max_fetches"], send=sender_factory(),
+                                    fetch_html=html_factory() if html_factory else None,
+                                    max_details=c.get("max_details", 0))
         except asyncio.CancelledError:
             raise
         except Exception:

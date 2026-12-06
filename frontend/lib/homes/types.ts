@@ -3,7 +3,7 @@ export type HomeItem = {
   price?: number; first_price?: number; price_cuts?: number; bedrooms?: number | null; bathrooms?: number | null;
   size_sqft?: number | null; psf?: number | null; features?: string[]; days_listed?: number;
   below_building_pct?: number | null; other_sites?: number;
-  per_night?: number | null; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
+  per_night?: number | null; furnishing?: string | null; station_m?: number | null; photos?: string[]; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
 };
 export type AskParsed = {deal: 'rent' | 'buy' | 'stay'; city: string; bedrooms: number | null; min_price: number | null; max_price: number | null};
 export type AskResult = {query: string; parsed: AskParsed; understood: string; answer: string; total: number; items: HomeItem[]; took_ms: number};
