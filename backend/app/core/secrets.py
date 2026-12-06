@@ -85,6 +85,18 @@ class SecretStore:
             data["admin"] = {"salt": salt.hex(), "hash": _hash(new_password, salt)}
             self._write(data)
 
+    def session_key(self) -> bytes:
+        """Signs login cookies. Random per server, and tied to the current admin password, so
+        changing the password signs everyone out."""
+        with self._lock:
+            data = self._read()
+            if "session_secret" not in data:
+                data["session_secret"] = secrets.token_hex(32)
+                self._write(data)
+        stored = (data.get("admin") or {}).get("hash", "")
+        pw = hashlib.sha256((self.env_admin_password or stored).encode()).hexdigest()
+        return hashlib.sha256(f"{data['session_secret']}:{pw}".encode()).digest()
+
     # ---- keys
 
     def get_key(self, name: str) -> str:

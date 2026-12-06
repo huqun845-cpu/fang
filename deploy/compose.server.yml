@@ -1,4 +1,4 @@
-# One server, everything behind Caddy with HTTPS and a site password.
+# One server, everything behind Caddy with HTTPS; the app's login page asks for the site password.
 # Started by deploy/install.sh; settings come from deploy/.env, which the installer writes.
 services:
   db:
@@ -21,6 +21,7 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://klstay:${POSTGRES_PASSWORD}@db:5432/klstay
       APP_ENV: production
+      SITE_LOGIN: "true"
     volumes: [api_data:/app/data]
     depends_on:
       db: {condition: service_healthy}
@@ -29,6 +30,7 @@ services:
     restart: unless-stopped
     environment:
       API_BASE_URL: http://api:8000
+      SITE_LOGIN: "true"
     depends_on: [api]
   caddy:
     image: caddy:2

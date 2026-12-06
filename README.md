@@ -155,8 +155,14 @@ As root on a fresh Ubuntu 22.04/24.04 server:
 
     curl -fsSL https://raw.githubusercontent.com/huqun845-cpu/fang/feat/listing-collector-frontend/deploy/install.sh | bash
 
-It installs Docker and fail2ban (for SSH), starts Postgres, the API, the web app and Caddy behind a
-site password, and prints the address and password. The site is served over HTTPS at
+It installs Docker and fail2ban (for SSH), starts Postgres, the API, the web app and Caddy, with the app's own login page, and prints the address and password. The site is served over HTTPS at
 `<ip-with-dashes>.sslip.io` (a name that always points at the server's IP, so Caddy can get a free
 certificate); set `SITE_HOST` in `deploy/.env` to use your own domain. Ports 80 and 443 must be open.
 The API and web containers run as non-root users. Run the same command again to update.
+
+**Sign-in.** With `SITE_LOGIN=true` (set for both `api` and `web` in `compose.server.yml`) every page
+redirects to `/login` and every API call needs the session cookie. The password is `ADMIN_PASSWORD`
+(the installer sets it to `SITE_PASSWORD`). The cookie is HttpOnly, SameSite=Lax, Secure over HTTPS,
+signed with a per-server secret tied to the password, so changing the password signs everyone out.
+Behind another proxy (Traefik, Coolify) no Caddy `basic_auth` is needed: set `SITE_LOGIN=true` on
+both containers and pass `X-Forwarded-Proto` through.

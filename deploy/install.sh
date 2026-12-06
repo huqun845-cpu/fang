@@ -6,7 +6,6 @@ set -euo pipefail
 REPO="${REPO:-https://github.com/huqun845-cpu/fang.git}"
 BRANCH="${BRANCH:-feat/listing-collector-frontend}"
 DIR="${DIR:-/opt/fang}"
-SITE_USER="${SITE_USER:-admin}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "== Installing Docker"
@@ -58,13 +57,16 @@ if ! grep -q '^SITE_HOST=' .env; then
 fi
 SITE_HOST="$(grep '^SITE_HOST=' .env | cut -d= -f2-)"
 
-echo "== Writing the site password into Caddy"
-HASH="$(docker run --rm caddy:2 caddy hash-password --plaintext "$SITE_PASSWORD")"
+echo "== Writing the Caddy config (sign-in is the app's own login page)"
 cat > Caddyfile <<CADDY
 $SITE_HOST {
 	encode gzip
-	basic_auth {
-		$SITE_USER $HASH
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
 	}
 	reverse_proxy web:3000
 }
@@ -79,7 +81,6 @@ echo
 echo "Done. Open $URL"
 echo "  (the first visit can take a minute while the HTTPS certificate is issued;"
 echo "   ports 80 and 443 must be open in the server's firewall)"
-echo "  User:     $SITE_USER"
-echo "  Password: $SITE_PASSWORD"
+echo "  Password: $SITE_PASSWORD   (enter it on the login page)"
 echo "The admin password on the settings page is the same password."
 echo "Logs: cd $DIR/deploy && docker compose -f compose.server.yml logs -f api"

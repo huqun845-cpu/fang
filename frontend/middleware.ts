@@ -1,4 +1,15 @@
-import {NextRequest,NextResponse} from 'next/server';
-// UI route protection only. The backend must independently enforce every API permission.
-export function middleware(req:NextRequest){const path=req.nextUrl.pathname;if(path.startsWith('/dashboard')||['/properties','/acquisition','/ota','/inventory','/agents','/hosts','/verification','/tasks','/settings'].some(p=>path.startsWith(p))){const token=req.cookies.get(process.env.AUTH_COOKIE_NAME??'ksf_session')?.value;if(!token){const url=new URL('/login',req.url);url.searchParams.set('next',path);return NextResponse.redirect(url);}}return NextResponse.next();}
-export const config={matcher:['/dashboard/:path*','/properties/:path*','/acquisition/:path*','/ota/:path*','/inventory/:path*','/agents/:path*','/hosts/:path*','/verification/:path*','/tasks/:path*','/settings/:path*']};
+import {NextRequest, NextResponse} from 'next/server';
+
+// With SITE_LOGIN=true every page needs the sign-in cookie. This only checks that the cookie is
+// there; the API checks its signature on every call, and a 401 there sends the browser to /login.
+const COOKIE = 'fang_session';
+
+export function middleware(req: NextRequest) {
+  if (process.env.SITE_LOGIN !== 'true' || req.cookies.get(COOKIE)?.value) return NextResponse.next();
+  const url = new URL('/login', req.url);
+  const next = req.nextUrl.pathname + req.nextUrl.search;
+  if (next !== '/') url.searchParams.set('next', next);
+  return NextResponse.redirect(url);
+}
+
+export const config = {matcher: ['/((?!login|api/|_next/|favicon|icon|robots).*)']};
