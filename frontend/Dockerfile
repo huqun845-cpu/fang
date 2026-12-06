@@ -3,7 +3,7 @@ WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-RUN npm run build && npm prune --omit=dev
+RUN mkdir -p public && npm run build && npm prune --omit=dev
 
 FROM node:22-slim
 ENV NODE_ENV=production PORT=3000 HOSTNAME=0.0.0.0
