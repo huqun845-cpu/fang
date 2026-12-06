@@ -6,6 +6,7 @@ export type HomeItem = {
   cheaper_than_pct?: number | null; price_pct_30d?: number | null;
   extra_fees?: {tourism_tax_foreigners: number; local_fee: number; local_fee_name: string};
   per_night?: number | null; auction_date?: string | null; auction_estimate?: string | null; furnishing?: string | null; station_m?: number | null; photos?: string[]; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
+  key?: string; phone?: string | null; lat?: number | null; lon?: number | null; station_line?: string | null;
 };
 export type AskParsed = {deal: 'rent' | 'buy' | 'stay'; city: string; bedrooms: number | null; min_price: number | null; max_price: number | null};
 export type AskResult = {query: string; parsed: AskParsed; understood: string; answer: string; total: number; items: HomeItem[]; took_ms: number};

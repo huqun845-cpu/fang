@@ -303,6 +303,7 @@ async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: l
                 rec.lat, rec.lon = d.lat, d.lon
             rec.photos = d.photos or rec.photos
             rec.furnishing = d.furnishing or rec.furnishing
+            rec.phone = d.phone or rec.phone
             if d.size_sqft and not rec.size_sqft:
                 rec.size_sqft = d.size_sqft
                 rec.psf = round(rec.price / d.size_sqft, 2)

@@ -1,0 +1,416 @@
+'use client';
+import {useEffect, useMemo, useState} from 'react';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {
+  BedDouble, Car, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Footprints, Heart, ImageOff,
+  MapPin, MessageCircle, Navigation, Phone, Star, Train, X,
+} from 'lucide-react';
+import {apiFetch} from '@/lib/api/client';
+import {Badge, Card, EmptyState} from '@/components/ui/primitives';
+import {featureLabel, furnishingLabel} from '@/lib/i18n';
+import {CITY_OPTIONS} from '@/lib/search/criteria';
+import {safeUrl, type HomeItem} from '@/lib/homes/types';
+import {
+  CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
+  moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
+} from '@/lib/viewing';
+
+type Deal = 'rent' | 'buy';
+type Tab = 'list' | 'route' | 'map' | 'ask';
+const TABS: [Tab, string][] = [['list', '1. 地铁周边房源'], ['route', '2. 收藏与看房路线'], ['map', '3. 谷歌地图与导航'], ['ask', '4. WhatsApp 问询台']];
+const rm = (n?: number | null) => (n == null ? '—' : `RM ${Math.round(n).toLocaleString('en-MY')}`);
+const km = (m: number) => (m < 1000 ? `${m} 米` : `${(m / 1000).toFixed(1)} 公里`);
+
+interface Chat {item: HomeItem; text: string}
+
+export function ViewingDesk() {
+  const qc = useQueryClient();
+  const [tab, setTab] = useState<Tab>('list');
+  const [city, setCity] = useState('kl');
+  const [deal, setDeal] = useState<Deal>('rent');
+  const [bedrooms, setBedrooms] = useState('');
+  const [maxPrice, setMaxPrice] = useState('');
+  const [station, setStation] = useState(800);
+  const [photos, setPhotos] = useState(true);
+  const [furnished, setFurnished] = useState(false);
+  const [keyword, setKeyword] = useState('');
+  const [sort, setSort] = useState('distance');
+  const [detail, setDetail] = useState<HomeItem | null>(null);
+  const [mapItem, setMapItem] = useState<HomeItem | null>(null);
+  const [chat, setChat] = useState<Chat | null>(null);
+
+  const params = new URLSearchParams({city, deal, sort, limit: '60'});
+  if (bedrooms) params.set('bedrooms', bedrooms);
+  if (maxPrice.replace(/\D/g, '')) params.set('max_price', maxPrice.replace(/\D/g, ''));
+  if (station < 5000) params.set('max_station_m', String(station));
+  if (photos) params.set('photos', 'true');
+  if (furnished) params.set('furnished', 'true');
+  if (keyword.trim()) params.set('q', keyword.trim());
+  const listings = useQuery({
+    queryKey: ['viewing-listings', params.toString()],
+    queryFn: () => apiFetch<{total: number; items: HomeItem[]}>(`/api/v1/homes/listings?${params}`),
+  });
+  const favs = useQuery({queryKey: ['favorites'], queryFn: () => apiFetch<Favorite[]>('/api/v1/homes/favorites')});
+  const favByUrl = useMemo(() => new Map((favs.data ?? []).map(f => [f.listing?.url ?? f.key, f])), [favs.data]);
+  const isFav = (item: HomeItem) => (item.key && (favs.data ?? []).some(f => f.key === item.key)) || favByUrl.has(item.url);
+
+  const refresh = () => qc.invalidateQueries({queryKey: ['favorites']});
+  const add = useMutation({mutationFn: (url: string) => apiFetch('/api/v1/homes/favorites', {method: 'POST', body: JSON.stringify({url})}), onSuccess: refresh});
+  const remove = useMutation({mutationFn: (id: number) => apiFetch(`/api/v1/homes/favorites/${id}`, {method: 'DELETE'}), onSuccess: refresh});
+  const update = useMutation({
+    mutationFn: ({id, ...body}: {id: number; status?: FavStatus; note?: string; score?: number}) =>
+      apiFetch(`/api/v1/homes/favorites/${id}`, {method: 'PATCH', body: JSON.stringify(body)}),
+    onSuccess: refresh,
+  });
+  const toggleFav = (item: HomeItem) => {
+    const f = (favs.data ?? []).find(x => x.key === item.key || x.listing?.url === item.url);
+    if (f) remove.mutate(f.id); else add.mutate(item.url);
+  };
+  const openChat = (item: HomeItem, ids?: string[]) => setChat({item, text: inquiryMessage(item, ids ?? suggestedQuestions(item), deal)});
+  const showMap = (item: HomeItem) => { setMapItem(item); setTab('map'); setDetail(null); };
+
+  const savedCount = favs.data?.length ?? 0;
+  return <main className="public-content stays-page vw-page">
+    <div className="page-title">
+      <div>
+        <h1>地铁房 · 实拍看房指挥台</h1>
+        <p>从已采集的房源里挑地铁周边、有实拍图的房子，收藏后自动排出顺路看房路线，生成问房东的 WhatsApp 话术，现场打分记笔记。</p>
+      </div>
+      <Badge tone="blue">已收藏 {savedCount} 套</Badge>
+    </div>
+
+    <nav className="vw-tabs" aria-label="看房步骤">
+      {TABS.map(([key, label]) => <button key={key} className={`vw-tab ${tab === key ? 'on' : ''}`} onClick={() => setTab(key)}>
+        {label}{key === 'route' && savedCount ? <i>{savedCount}</i> : null}
+      </button>)}
+    </nav>
+
+    {tab === 'list' && <>
+      <Card className="stays-form">
+        <div className="vw-filters">
+          <div className="field"><label htmlFor="vc">城市</label>
+            <select id="vc" value={city} onChange={e => setCity(e.target.value)}>{CITY_OPTIONS.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></div>
+          <div className="field"><label htmlFor="vd">租或买</label>
+            <select id="vd" value={deal} onChange={e => setDeal(e.target.value as Deal)}><option value="rent">租房</option><option value="buy">买房</option></select></div>
+          <div className="field"><label htmlFor="vb">房数</label>
+            <select id="vb" value={bedrooms} onChange={e => setBedrooms(e.target.value)}><option value="">不限</option>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n === 4 ? '4 房及以上' : `${n} 房`}</option>)}</select></div>
+          <div className="field"><label htmlFor="vp">最高价（RM）</label>
+            <input id="vp" inputMode="numeric" placeholder="不限" value={maxPrice} onChange={e => setMaxPrice(e.target.value)}/></div>
+          <div className="field"><label htmlFor="vs">离地铁</label>
+            <select id="vs" value={station} onChange={e => setStation(+e.target.value)}>{[300, 500, 800, 1000, 1500, 5000].map(m => <option key={m} value={m}>{m >= 5000 ? '不限' : `${m} 米以内`}</option>)}</select></div>
+          <div className="field"><label htmlFor="vk">区域、楼盘或车站</label>
+            <input id="vk" placeholder="例如 Bangsar、KLCC、蕉赖" value={keyword} onChange={e => setKeyword(e.target.value)}/></div>
+        </div>
+        <div className="stays-form-row">
+          <label className="deep-toggle"><input type="checkbox" checked={photos} onChange={e => setPhotos(e.target.checked)}/> 只看有实拍图</label>
+          <label className="deep-toggle"><input type="checkbox" checked={furnished} onChange={e => setFurnished(e.target.checked)}/> 全家具</label>
+          <select aria-label="排序" value={sort} onChange={e => setSort(e.target.value)}>
+            <option value="distance">离地铁最近</option><option value="price">价格最低</option><option value="deal">捡漏优先</option><option value="newest">最新发布</option>
+          </select>
+          <span className="stays-hint">{listings.data ? `共 ${listings.data.total} 套` : listings.isLoading ? '加载中…' : ''}</span>
+        </div>
+      </Card>
+      {listings.error && <p className="stays-error">{(listings.error as Error).message}</p>}
+      <div className="stays-grid">
+        {(listings.data?.items ?? []).map(item => <ListingCard key={item.url} item={item} deal={deal} saved={!!isFav(item)}
+          onSave={() => toggleFav(item)} onOpen={() => setDetail(item)} onChat={() => openChat(item)} onMap={() => showMap(item)}/>)}
+      </div>
+      {listings.data && !listings.data.items.length && <Card><EmptyState title="没有符合条件的房源" detail="试试放宽离地铁距离、取消“只看有实拍图”，或提高预算。实拍图和地铁距离来自房源详情页，采集几轮后会越来越多。"/></Card>}
+    </>}
+
+    {tab === 'route' && <RoutePanel favs={favs.data ?? []} deal={deal} onUpdate={b => update.mutate(b)} onRemove={id => remove.mutate(id)}
+      onOpen={setDetail} onChat={openChat} onMap={showMap} onGoList={() => setTab('list')}/>}
+
+    {tab === 'map' && <MapPanel favs={favs.data ?? []} list={listings.data?.items ?? []} item={mapItem} setItem={setMapItem}/>}
+
+    {tab === 'ask' && <AskPanel favs={favs.data ?? []} deal={deal} onChat={openChat} onGoList={() => setTab('list')}/>}
+
+    {detail && <DetailDrawer item={detail} deal={deal} saved={!!isFav(detail)} onClose={() => setDetail(null)}
+      onSave={() => toggleFav(detail)} onChat={() => openChat(detail)} onMap={() => showMap(detail)}/>}
+
+    <ChatWidget chat={chat} setChat={setChat}/>
+  </main>;
+}
+
+function Gallery({photos, height}: {photos: string[]; height?: number}) {
+  const [i, setI] = useState(0);
+  const list = photos.map(p => safeUrl(p)).filter((p): p is string => !!p);
+  if (!list.length) return <div className="stays-photo" style={height ? {aspectRatio: 'auto', height} : undefined}><ImageOff size={18}/><span>暂无实拍图</span></div>;
+  return <div className="stays-photo" style={height ? {aspectRatio: 'auto', height} : undefined}>
+    <img src={list[i % list.length]} alt="" loading="lazy" referrerPolicy="no-referrer"/>
+    {list.length > 1 && <>
+      <button type="button" aria-label="上一张" className="stays-nav left" onClick={e => { e.stopPropagation(); setI((i + list.length - 1) % list.length); }}><ChevronLeft size={16}/></button>
+      <button type="button" aria-label="下一张" className="stays-nav right" onClick={e => { e.stopPropagation(); setI((i + 1) % list.length); }}><ChevronRight size={16}/></button>
+      <span className="stays-count">{(i % list.length) + 1}/{list.length}</span>
+    </>}
+  </div>;
+}
+
+function Facts({item, deal}: {item: HomeItem; deal: Deal}) {
+  return <>
+    <div className="stay-price">{rm(item.price)}{deal === 'rent' ? ' / 月' : ''}{item.psf ? <span className="psf"> · 每平方尺 RM{item.psf}</span> : null}</div>
+    <small className="spec-row">
+      {item.bedrooms != null && <span><BedDouble size={13}/> {item.bedrooms} 房{item.bathrooms ? ` ${item.bathrooms} 卫` : ''}</span>}
+      {item.size_sqft != null && <span>{Math.round(item.size_sqft)} 平方尺</span>}
+      {item.station && <span className="vw-station"><Train size={13}/> {item.station_line} {item.station} · {item.station_m} 米 · 步行 {item.walk_min} 分钟</span>}
+    </small>
+  </>;
+}
+
+function Badges({item}: {item: HomeItem}) {
+  const feats = (item.features ?? []).filter(f => !/^auction|^estimate|below estimate|furnished/i.test(f));
+  return <div className="badge-row">
+    {item.furnishing && <Badge>{furnishingLabel(item.furnishing)}</Badge>}
+    {feats.slice(0, 3).map(f => <Badge key={f} tone="green">{featureLabel(f)}</Badge>)}
+    {item.phone && <Badge tone="blue">有联系电话</Badge>}
+    {(item.below_building_pct ?? 0) > 0 && <Badge tone="green">比同楼盘便宜 {item.below_building_pct}%</Badge>}
+  </div>;
+}
+
+function ListingCard({item, deal, saved, onSave, onOpen, onChat, onMap}: {item: HomeItem; deal: Deal; saved: boolean; onSave: () => void; onOpen: () => void; onChat: () => void; onMap: () => void}) {
+  return <article className="card stays-card vw-card">
+    <div className="vw-photo-wrap" onClick={onOpen}>
+      <Gallery photos={item.photos ?? (item.photo ? [item.photo] : [])}/>
+      <span className="stays-platform vw-source">{item.source}</span>
+      <button type="button" className={`vw-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={e => { e.stopPropagation(); onSave(); }}><Heart size={16}/></button>
+    </div>
+    <div className="stays-body">
+      <h3 className="vw-title" onClick={onOpen}>{item.name || item.title}</h3>
+      {item.area && <small className="stays-hint"><MapPin size={11}/> {item.area}</small>}
+      <Facts item={item} deal={deal}/>
+      <Badges item={item}/>
+      <div className="vw-actions">
+        <button type="button" className="btn btn-ghost" onClick={onOpen}>详情</button>
+        <button type="button" className="btn btn-ghost" onClick={onMap}><MapPin size={13}/> 地图</button>
+        <button type="button" className="btn vw-wa" onClick={onChat}><MessageCircle size={13}/> 问询</button>
+      </div>
+    </div>
+  </article>;
+}
+
+function DetailDrawer({item, deal, saved, onClose, onSave, onChat, onMap}: {item: HomeItem; deal: Deal; saved: boolean; onClose: () => void; onSave: () => void; onChat: () => void; onMap: () => void}) {
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+  const waze = wazeLink(item);
+  return <div className="vw-overlay" onClick={onClose}>
+    <aside className="vw-drawer" role="dialog" aria-label="房源详情" onClick={e => e.stopPropagation()}>
+      <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
+      <Gallery photos={item.photos ?? []} height={300}/>
+      <div className="vw-drawer-body">
+        <span className="stays-hint">{item.source} · 挂了 {item.days_listed ?? '?'} 天{item.price_cuts ? ` · 降过 ${item.price_cuts} 次价` : ''}</span>
+        <h2>{item.name || item.title}</h2>
+        {item.title && item.title !== item.name && <p className="stays-hint">{item.title}</p>}
+        {item.area && <p className="stays-hint"><MapPin size={12}/> {item.area}</p>}
+        <Facts item={item} deal={deal}/>
+        <Badges item={item}/>
+        {deal === 'rent' && item.price ? <p className="vw-note">入住前大约要准备 <b>{rm(moveInCost(item.price))}</b>（按马来西亚常见的 2 个月押金 + 半个月水电押金 + 首月租金估算，以房东实际要求为准）。</p> : null}
+        <div className="vw-contact">
+          <b>联系方式</b>
+          {item.phone ? <span><Phone size={13}/> {item.phone}</span> : <span className="stays-hint">房源页没有公开电话，可以在原帖里联系房东或中介，或者复制问询话术发过去。</span>}
+        </div>
+        <iframe className="vw-map-small" title="房源位置" src={mapsEmbed(item)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>
+        <div className="vw-actions wrap">
+          <button type="button" className={`btn ${saved ? 'btn-ghost' : ''}`} onClick={onSave}><Heart size={13}/> {saved ? '已收藏' : '收藏'}</button>
+          <button type="button" className="btn vw-wa" onClick={onChat}><MessageCircle size={13}/> WhatsApp 问询</button>
+          <button type="button" className="btn btn-ghost" onClick={onMap}><MapPin size={13}/> 大地图</button>
+          <a className="btn btn-ghost" href={mapsDirections([item], 'walking')} target="_blank" rel="noreferrer"><Footprints size={13}/> 步行导航</a>
+          <a className="btn btn-ghost" href={mapsDirections([item], 'driving')} target="_blank" rel="noreferrer"><Car size={13}/> 驾车导航</a>
+          {waze && <a className="btn btn-ghost" href={waze} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>}
+          {safeUrl(item.url) && <a className="btn btn-ghost" href={safeUrl(item.url)} target="_blank" rel="noreferrer"><ExternalLink size={13}/> 打开原帖</a>}
+        </div>
+      </div>
+    </aside>
+  </div>;
+}
+
+function Stars({value, onChange}: {value: number | null; onChange: (v: number) => void}) {
+  return <span className="vw-stars" aria-label="现场打分">
+    {[1, 2, 3, 4, 5].map(n => <button type="button" key={n} aria-label={`${n} 星`} className={(value ?? 0) >= n ? 'on' : ''} onClick={() => onChange(value === n ? 0 : n)}><Star size={15}/></button>)}
+  </span>;
+}
+
+function RoutePanel({favs, deal, onUpdate, onRemove, onOpen, onChat, onMap, onGoList}: {
+  favs: Favorite[]; deal: Deal; onUpdate: (b: {id: number; status?: FavStatus; note?: string; score?: number}) => void;
+  onRemove: (id: number) => void; onOpen: (i: HomeItem) => void; onChat: (i: HomeItem) => void; onMap: (i: HomeItem) => void; onGoList: () => void;
+}) {
+  const [here, setHere] = useState<{lat: number; lon: number} | null>(null);
+  const [locating, setLocating] = useState(false);
+  const active = favs.filter(f => f.status !== 'out' && f.listing);
+  const ordered = routeOrder(active, here);
+  const legs = legDistances(here ? [{listing: {...here, name: '', source: '', url: ''}}, ...ordered] : ordered);
+  const out = favs.filter(f => f.status === 'out');
+  const stops = ordered.filter(f => f.status === 'todo').map(f => f.listing!);
+  const locate = () => {
+    if (!navigator.geolocation) return;
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(p => { setHere({lat: p.coords.latitude, lon: p.coords.longitude}); setLocating(false); }, () => setLocating(false), {timeout: 10000});
+  };
+  if (!favs.length) return <Card><EmptyState title="还没有收藏" detail="在“1. 地铁周边房源”里点房源照片右上角的心形收藏，这里会自动排出顺路看房路线。"/><div className="vw-center"><button className="btn" onClick={onGoList}>去挑房源</button></div></Card>;
+  const counts = {todo: favs.filter(f => f.status === 'todo').length, liked: favs.filter(f => f.status === 'liked').length, out: out.length};
+  return <>
+    <Card className="vw-route-head">
+      <div><b>顺路看房顺序</b><span className="stays-hint"> · 待看 {counts.todo} · 满意 {counts.liked} · 淘汰 {counts.out}</span></div>
+      <div className="vw-actions wrap">
+        <button type="button" className="btn btn-ghost" onClick={locate} disabled={locating}><Navigation size={13}/> {here ? '已按我的位置排序' : locating ? '定位中…' : '从我现在的位置出发'}</button>
+        {stops.length > 0 && <>
+          <a className="btn" href={mapsDirections(stops, 'walking', here)} target="_blank" rel="noreferrer"><Footprints size={13}/> 全程步行导航</a>
+          <a className="btn btn-ghost" href={mapsDirections(stops, 'driving', here)} target="_blank" rel="noreferrer"><Car size={13}/> 全程驾车 / Grab</a>
+          <a className="btn btn-ghost" href={mapsDirections(stops, 'transit', here)} target="_blank" rel="noreferrer"><Train size={13}/> 全程公共交通</a>
+        </>}
+      </div>
+      <p className="stays-hint">按距离自动排成最顺路的顺序（淘汰的不算）。“全程导航”只串起还没看的房源，最多 10 站，会在 Google Maps 里打开。</p>
+    </Card>
+    <ol className="vw-route">
+      {ordered.map((f, i) => <RouteStop key={f.id} fav={f} index={i + 1} leg={legs[here ? i + 1 : i]} deal={deal}
+        onUpdate={onUpdate} onRemove={onRemove} onOpen={onOpen} onChat={onChat} onMap={onMap}/>)}
+    </ol>
+    {out.length > 0 && <details className="vw-out"><summary>已淘汰 {out.length} 套</summary>
+      {out.map(f => <div key={f.id} className="stays-run"><b>{f.listing?.name ?? '已下架的房源'}</b><small>{f.note || '没有笔记'}</small>
+        <button className="chip" onClick={() => onUpdate({id: f.id, status: 'todo'})}>恢复</button></div>)}
+    </details>}
+  </>;
+}
+
+function RouteStop({fav, index, leg, deal, onUpdate, onRemove, onOpen, onChat, onMap}: {
+  fav: Favorite; index: number; leg: number | null; deal: Deal;
+  onUpdate: (b: {id: number; status?: FavStatus; note?: string; score?: number}) => void; onRemove: (id: number) => void;
+  onOpen: (i: HomeItem) => void; onChat: (i: HomeItem) => void; onMap: (i: HomeItem) => void;
+}) {
+  const item = fav.listing!;
+  const [note, setNote] = useState(fav.note);
+  useEffect(() => setNote(fav.note), [fav.note]);
+  return <li className={`card vw-stop ${fav.status}`}>
+    <div className="vw-stop-num">{index}{leg != null && <small>{km(leg)}</small>}</div>
+    <div className="vw-stop-photo" onClick={() => onOpen(item)}><Gallery photos={item.photos ?? []}/></div>
+    <div className="vw-stop-body">
+      <div className="vw-stop-top">
+        <h3 onClick={() => onOpen(item)}>{item.name}</h3>
+        {fav.gone && <Badge tone="red">原帖已下架</Badge>}
+      </div>
+      <Facts item={item} deal={deal}/>
+      <div className="vw-status" role="group" aria-label="看房状态">
+        {(Object.keys(STATUS_LABEL) as FavStatus[]).map(s => <button type="button" key={s} className={`vw-seg ${s} ${fav.status === s ? 'on' : ''}`} onClick={() => onUpdate({id: fav.id, status: s})}>{STATUS_LABEL[s]}</button>)}
+        <Stars value={fav.score} onChange={v => onUpdate({id: fav.id, score: v})}/>
+      </div>
+      <textarea className="vw-notes" rows={2} placeholder="现场小记：采光、噪音、楼下设施、房东印象…" value={note}
+        onChange={e => setNote(e.target.value)} onBlur={() => note !== fav.note && onUpdate({id: fav.id, note})}/>
+      <div className="vw-actions wrap">
+        <a className="btn btn-ghost" href={mapsDirections([item], 'walking')} target="_blank" rel="noreferrer"><Footprints size={13}/> 导航到这里</a>
+        <button type="button" className="btn btn-ghost" onClick={() => onMap(item)}><MapPin size={13}/> 地图</button>
+        <button type="button" className="btn vw-wa" onClick={() => onChat(item)}><MessageCircle size={13}/> 问询</button>
+        <button type="button" className="btn btn-ghost" onClick={() => onRemove(fav.id)}>取消收藏</button>
+      </div>
+    </div>
+  </li>;
+}
+
+function MapPanel({favs, list, item, setItem}: {favs: Favorite[]; list: HomeItem[]; item: HomeItem | null; setItem: (i: HomeItem) => void}) {
+  const [view, setView] = useState<'home' | 'station'>('home');
+  const options = [...favs.map(f => f.listing).filter((x): x is HomeItem => !!x), ...list.filter(l => !favs.some(f => f.listing?.url === l.url))];
+  const current = item ?? options[0] ?? null;
+  if (!current) return <Card><EmptyState title="还没有可以看的房源" detail="先在“1. 地铁周边房源”里挑房源，或收藏几套。"/></Card>;
+  const waze = wazeLink(current);
+  return <div className="vw-map-layout">
+    <Card className="vw-map-side">
+      <div className="card-heading"><b>选房源</b><span>收藏的排在前面</span></div>
+      <div className="vw-map-list">
+        {options.slice(0, 80).map(o => <button type="button" key={o.url} className={`stays-run ${o.url === current.url ? 'active' : ''}`} onClick={() => setItem(o)}>
+          <b>{o.name}</b><small>{rm(o.price)}{o.station ? ` · ${o.station} ${o.station_m} 米` : ''}</small>
+        </button>)}
+      </div>
+    </Card>
+    <Card className="vw-map-main">
+      <div className="vw-map-bar">
+        <div className="vw-status">
+          <button type="button" className={`vw-seg ${view === 'home' ? 'on' : ''}`} onClick={() => setView('home')}>房源位置</button>
+          <button type="button" className={`vw-seg ${view === 'station' ? 'on' : ''}`} onClick={() => setView('station')} disabled={!current.station}>附近地铁站{current.station ? `（${current.station}）` : ''}</button>
+        </div>
+        <div className="vw-actions wrap">
+          <a className="btn" href={mapsDirections([current], 'walking')} target="_blank" rel="noreferrer"><Footprints size={13}/> 步行导航</a>
+          <a className="btn btn-ghost" href={mapsDirections([current], 'driving')} target="_blank" rel="noreferrer"><Car size={13}/> 驾车 / Grab</a>
+          {waze && <a className="btn btn-ghost" href={waze} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>}
+        </div>
+      </div>
+      <iframe key={`${current.url}-${view}`} className="vw-map-big" title="谷歌地图" src={mapsEmbed(current, view)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>
+      <p className="stays-hint">{current.name}{current.station ? ` · 离 ${current.station_line ?? ''} ${current.station} 约 ${current.station_m} 米（直线），步行约 ${current.walk_min} 分钟` : ' · 还没有坐标或地铁距离，地图按楼盘名搜索'}。手机上点导航会直接拉起 Google Maps。</p>
+    </Card>
+  </div>;
+}
+
+function AskPanel({favs, deal, onChat, onGoList}: {favs: Favorite[]; deal: Deal; onChat: (i: HomeItem, ids?: string[]) => void; onGoList: () => void}) {
+  const [criteria, setCriteria] = useState<Criteria>({nodeposit: false, near: true, furnished: false, owner: false, phone: false});
+  const [ids, setIds] = useState<string[]>(['available', 'real', 'deposit', 'walk', 'access', 'viewing']);
+  const items = favs.filter(f => f.status !== 'out' && f.listing).map(f => f.listing!);
+  const ranked = items.map(item => ({item, m: matchScore(item, criteria)})).sort((a, b) => b.m.score - a.m.score || (a.item.price ?? 0) - (b.item.price ?? 0));
+  if (!items.length) return <Card><EmptyState title="先收藏几套房源" detail="收藏 2 套以上，这里会自动对比地铁距离、价格、入住前要准备的钱，并生成问房东的 WhatsApp 问题。"/><div className="vw-center"><button className="btn" onClick={onGoList}>去挑房源</button></div></Card>;
+  const cheapest = Math.min(...items.map(i => i.price ?? Infinity));
+  const nearest = Math.min(...items.map(i => i.station_m ?? Infinity));
+  return <>
+    {items.length >= 2 && <Card>
+      <div className="card-heading"><b>看房对比</b><span>自动生成 · {items.length} 套</span></div>
+      <div className="data-table-wrap"><table className="data-table vw-compare">
+        <thead><tr><th>房源</th><th>价格</th>{deal === 'rent' && <th>入住前约需</th>}<th>房型</th><th>面积</th><th>地铁</th><th>家具</th><th>押金</th><th>电话</th></tr></thead>
+        <tbody>{items.map(i => <tr key={i.url}>
+          <td><b>{i.name}</b><br/><small className="stays-hint">{i.source}</small></td>
+          <td className={i.price === cheapest ? 'best' : ''}>{rm(i.price)}</td>
+          {deal === 'rent' && <td>{i.price ? rm(moveInCost(i.price)) : '—'}</td>}
+          <td>{i.bedrooms ?? '?'} 房{i.bathrooms ? ` ${i.bathrooms} 卫` : ''}</td>
+          <td>{i.size_sqft ? `${Math.round(i.size_sqft)} 平方尺` : '—'}</td>
+          <td className={i.station_m != null && i.station_m === nearest ? 'best' : ''}>{i.station ? `${i.station} ${i.station_m} 米` : '未知'}</td>
+          <td>{furnishingLabel(i.furnishing) || '待问'}</td>
+          <td>{(i.features ?? []).includes('zero deposit') ? '免押金' : '待问'}</td>
+          <td>{i.phone ? '有' : '无'}</td>
+        </tr>)}</tbody>
+      </table></div>
+      <p className="stays-hint">绿色是这几套里最便宜、离地铁最近的。天桥或有盖走廊、访客通行、押金方式这些房源页通常不写，已放进下面的问询清单。</p>
+    </Card>}
+
+    <Card>
+      <div className="card-heading"><b>WhatsApp 智能筛选问询台</b><span>按条件挑出最合适的房东</span></div>
+      <div className="stays-form-row">
+        <span className="stays-label">筛选条件</span>
+        {(Object.keys(CRITERIA_LABEL) as (keyof Criteria)[]).map(k => <button type="button" key={k} className={`chip ${criteria[k] ? 'chip-on' : ''}`} onClick={() => setCriteria({...criteria, [k]: !criteria[k]})}>{CRITERIA_LABEL[k]}</button>)}
+      </div>
+      <div className="stays-form-row vw-questions">
+        <span className="stays-label">要问的问题</span>
+        {QUESTIONS.map(q => <label key={q.id} className="deep-toggle"><input type="checkbox" checked={ids.includes(q.id)} onChange={() => setIds(ids.includes(q.id) ? ids.filter(x => x !== q.id) : [...ids, q.id])}/> {q.zh}</label>)}
+      </div>
+      <div className="vw-ask-list">
+        {ranked.map(({item, m}) => <div key={item.url} className="vw-ask-row">
+          <div><b>{item.name}</b><small className="stays-hint"> · {rm(item.price)}{item.station ? ` · ${item.station} ${item.station_m} 米` : ''}</small><br/>
+            <small>{m.total ? `符合 ${m.score}/${m.total}` : '未选条件'}{m.met.length ? `：${m.met.join('、')}` : ''}</small></div>
+          <button type="button" className="btn vw-wa" onClick={() => onChat(item, ids)}><MessageCircle size={13}/> {item.phone ? '生成话术并问询' : '生成话术'}</button>
+        </div>)}
+      </div>
+      <p className="stays-hint">点按钮后，右下角的 WhatsApp 浮窗会带上这位房东的电话和中英双语话术，确认后一键打开 WhatsApp 发送。没有公开电话的房源，可以复制话术到原帖里联系。</p>
+    </Card>
+  </>;
+}
+
+function ChatWidget({chat, setChat}: {chat: Chat | null; setChat: (c: Chat | null) => void}) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (chat) { setOpen(true); setCopied(false); } }, [chat]);
+  const copy = async () => { if (chat) { await navigator.clipboard.writeText(chat.text).catch(() => undefined); setCopied(true); } };
+  return <div className={`vw-chat ${open ? 'open' : ''}`}>
+    {open && <div className="vw-chat-box" role="dialog" aria-label="WhatsApp 问询">
+      <div className="vw-chat-head"><MessageCircle size={16}/> <b>WhatsApp 问询</b><button type="button" aria-label="收起" onClick={() => setOpen(false)}><X size={16}/></button></div>
+      {chat ? <>
+        <div className="vw-chat-to"><b>{chat.item.name}</b><small>{chat.item.phone ? <><Phone size={11}/> {chat.item.phone}</> : '房源页没有公开电话'}</small></div>
+        <textarea value={chat.text} rows={12} onChange={e => setChat({...chat, text: e.target.value})}/>
+        <div className="vw-actions wrap">
+          {chat.item.phone
+            ? <a className="btn vw-wa" href={waLink(chat.item.phone, chat.text)} target="_blank" rel="noreferrer"><MessageCircle size={13}/> 打开 WhatsApp 发送</a>
+            : <a className="btn vw-wa" href={waLink(null, chat.text)} target="_blank" rel="noreferrer"><MessageCircle size={13}/> 打开 WhatsApp 选联系人</a>}
+          <button type="button" className="btn btn-ghost" onClick={copy}><ClipboardCopy size={13}/> {copied ? '已复制' : '复制话术'}</button>
+          {safeUrl(chat.item.url) && <a className="btn btn-ghost" href={safeUrl(chat.item.url)} target="_blank" rel="noreferrer"><ExternalLink size={13}/> 原帖</a>}
+        </div>
+        <small className="stays-hint">话术可以直接改。发送前会打开 WhatsApp 让你确认，不会自动代发。</small>
+      </> : <p className="stays-hint vw-chat-empty">在房源上点“问询”，这里会带上房东电话和问询话术。</p>}
+    </div>}
+    <button type="button" className="vw-chat-fab" aria-label="WhatsApp 问询" onClick={() => setOpen(!open)}><MessageCircle size={24}/></button>
+  </div>;
+}

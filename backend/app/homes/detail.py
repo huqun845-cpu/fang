@@ -17,6 +17,13 @@ _PHOTO = re.compile(r'https://(?:my\d?-cdn\.pgimgs\.com/listing/[^"\s)]+?\.jpg|i
                     r'cdn\.rnudah\.com/images/[^"\s)]+?\.jpg)')
 _FURNISH = re.compile(r"\b(fully furnished|partially furnished|partly furnished|semi furnished|unfurnished)\b", re.IGNORECASE)
 MAX_PHOTOS = 12
+# A Malaysian mobile number: 01x-xxx xxxx or +60 1x-xxx xxxx. Landlines are left out, because on
+# listing pages they are almost always an agency switchboard rather than the person to message.
+_MOBILE = r"(?:\+?6?0[\s-]?)1[0-9][\s-]?\d{3,4}[\s-]?\d{4}"
+_WA_LINK = re.compile(r"(?:wa\.me/|api\.whatsapp\.com/send/?\?phone=|whatsapp://send\?phone=)\+?(\d{9,13})", re.IGNORECASE)
+_TEL_LINK = re.compile(r'href="tel:([+\d\s-]{9,20})"', re.IGNORECASE)
+_PHONE_FIELD = re.compile(r'"(?:telephone|phone|mobile|phoneNumber|contactNumber|whatsapp)"\s*:\s*"(' + _MOBILE + ')"',
+                          re.IGNORECASE)
 
 
 @dataclass
@@ -26,6 +33,29 @@ class Detail:
     photos: list[str] = field(default_factory=list)
     furnishing: str | None = None
     size_sqft: float | None = None
+    phone: str | None = None
+
+
+def normalize_phone(raw: str) -> str | None:
+    """+60123456789 form for a Malaysian mobile number, else None."""
+    digits = re.sub(r"\D", "", raw)
+    if digits.startswith("0"):
+        digits = "6" + digits
+    elif digits.startswith("1"):
+        digits = "60" + digits
+    if re.fullmatch(r"601[0-9]\d{7,8}", digits):
+        return "+" + digits
+    return None
+
+
+def find_phone(html: str) -> str | None:
+    """WhatsApp links first, then tel: links, then phone fields in the page's data."""
+    for pattern in (_WA_LINK, _TEL_LINK, _PHONE_FIELD):
+        for raw in pattern.findall(html):
+            phone = normalize_phone(raw)
+            if phone:
+                return phone
+    return None
 
 
 def _walk(node):
@@ -105,6 +135,7 @@ def parse_detail(html: str) -> Detail:
     if not d.furnishing:
         m = _FURNISH.search(re.sub(r"<[^>]+>", " ", html[:400_000]))
         d.furnishing = _furnishing(m.group(1)) if m else None
+    d.phone = find_phone(html)
     if d.size_sqft is not None and not 80 < d.size_sqft < 100_000:
         d.size_sqft = None
     return d

@@ -61,6 +61,8 @@ class Parsed:
     property_type: str = "any"    # any | condo | landed | room
     sort: str = "price"           # price | deal | newest | cuts
     auction: bool = False         # bank auction (lelong) only
+    max_station_m: int | None = None  # measured walk to a station, from the viewing page
+    with_photos: bool = False
 
     def describe(self) -> str:
         bits = [CITY_ZH.get(self.city) or (CITIES[self.city].name if self.city in CITIES else self.city),
@@ -188,7 +190,8 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
             "auction_date": auction, "auction_estimate": estimate,
             "photo": (r.photos or [None])[0], "photos": r.photos or [], "furnishing": r.furnishing,
             "lat": r.lat, "lon": r.lon, "station": r.station, "station_line": r.station_line,
-            "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station else None}
+            "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station else None,
+            "phone": r.phone, "key": r.key}
 
 
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
@@ -209,6 +212,10 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
     if p.near_rail:  # measured distance where we know it, the listing's own words otherwise
         rows = [r for r in rows if (r.station and r.station_m is not None and r.station_m <= NEAR_RAIL_M)
                 or (r.station_m is None and "near rail" in (r.features or []))]
+    if p.max_station_m:
+        rows = [r for r in rows if r.station and r.station_m is not None and r.station_m <= p.max_station_m]
+    if p.with_photos:
+        rows = [r for r in rows if r.photos]
     if p.furnished:
         rows = [r for r in rows if r.furnishing == "fully furnished"
                 or (r.furnishing is None and "fully furnished" in (r.features or []))]
@@ -233,6 +240,7 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
         "deal": lambda x: (-(x["below_building_pct"] or -100), x["price"]),
         "newest": lambda x: (x["days_listed"], x["price"]),
         "cuts": lambda x: (-x["price_cuts"], -(x["first_price"] - x["price"]), x["price"]),
+        "distance": lambda x: (x["station_m"] if x["station_m"] is not None else 10**9, x["price"]),
     }
     items.sort(key=keys[p.sort])
     return items[:limit], len(items)

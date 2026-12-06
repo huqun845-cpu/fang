@@ -40,6 +40,7 @@ class HomeListing(Base):
     station: Mapped[str | None] = mapped_column(String(120))
     station_line: Mapped[str | None] = mapped_column(String(40))
     station_m: Mapped[int | None] = mapped_column(Integer)
+    phone: Mapped[str | None] = mapped_column(String(20))  # advertiser's number, when the page shows one
     detail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
@@ -101,6 +102,18 @@ class HomeAlert(Base):
     sent: Mapped[bool] = mapped_column(Boolean, default=False)
     send_error: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
+
+
+class HomeFavorite(Base):
+    """A listing saved for viewing, with how the visit went."""
+    __tablename__ = "home_favorites"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    key: Mapped[str] = mapped_column(String(600), unique=True)
+    status: Mapped[str] = mapped_column(String(10), default="todo")  # todo | liked | out
+    note: Mapped[str] = mapped_column(Text, default="")
+    score: Mapped[int | None] = mapped_column(Integer)  # 1-5 stars from the visit
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc)
 
 
 DETAIL_COLUMNS = ["lat", "lon", "photos", "furnishing", "station", "station_line", "station_m",

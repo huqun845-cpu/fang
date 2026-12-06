@@ -19,7 +19,7 @@ from app.core.config import settings
 from app.core.secrets import firecrawl_key
 from app.db import SessionLocal, get_db
 from app.homes import ask as ask_mod
-from app.homes.models import HomeAlert, HomeListing, HomePrice, HomeSweep, HomeWatch
+from app.homes.models import HomeAlert, HomeFavorite, HomeListing, HomePrice, HomeSweep, HomeWatch
 from app.homes.sweep import run_sweep
 
 router = APIRouter(tags=["homes"])
@@ -80,8 +80,9 @@ def ask(db: DB, q: str = Query(..., min_length=1, max_length=300),
 @router.get("/homes/listings")
 def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pattern="^(rent|buy)$"),
              bedrooms: int | None = None, min_price: int | None = None, max_price: int | None = None,
-             sort: str = Query("price", pattern="^(price|deal|newest|cuts)$"),
-             limit: int = Query(50, ge=1, le=200)):
+             sort: str = Query("price", pattern="^(price|deal|newest|cuts|distance)$"),
+             max_station_m: int | None = Query(None, ge=50, le=5000), photos: bool = False,
+             furnished: bool = False, limit: int = Query(50, ge=1, le=200)):
     p = ask_mod.parse(q) if q else ask_mod.Parsed()
     if not (q and p.city_given):
         p.city = city
@@ -89,6 +90,8 @@ def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pa
         p.deal, p.sort = deal, sort
     p.bedrooms = bedrooms or p.bedrooms
     p.min_price, p.max_price = min_price or p.min_price, max_price or p.max_price
+    p.max_station_m, p.with_photos = max_station_m, photos
+    p.furnished = furnished or p.furnished
     items, total = ask_mod.search_homes(db, p, limit)
     return {"total": total, "items": items, "understood": p.describe()}
 
@@ -210,3 +213,74 @@ def alerts(db: DB, limit: int = Query(50, ge=1, le=200)):
              "name": r.name if r else None, "url": r.url if r else None,
              "source": r.source if r else None, "bedrooms": r.bedrooms if r else None}
             for a, r in rows]
+
+
+# ---- saved listings for viewings
+
+FAV_STATUS = "^(todo|liked|out)$"
+
+
+class FavoriteAdd(BaseModel):
+    url: str = Field(min_length=8, max_length=2000)
+
+
+class FavoriteUpdate(BaseModel):
+    status: str | None = Field(default=None, pattern=FAV_STATUS)
+    note: str | None = Field(default=None, max_length=2000)
+    score: int | None = Field(default=None, ge=0, le=5)  # 0 clears it
+
+
+def _favorite(f: HomeFavorite, rec: HomeListing | None) -> dict:
+    listing = ask_mod.listing_dict(rec, None, 0) if rec else None
+    return {"id": f.id, "key": f.key, "status": f.status, "note": f.note, "score": f.score,
+            "created_at": f.created_at, "updated_at": f.updated_at, "listing": listing,
+            "gone": rec is None or not rec.active}
+
+
+@router.get("/homes/favorites")
+def list_favorites(db: DB):
+    favs = db.scalars(select(HomeFavorite).order_by(HomeFavorite.created_at)).all()
+    recs = {r.key: r for r in db.scalars(select(HomeListing).where(HomeListing.key.in_([f.key for f in favs])))}
+    return [_favorite(f, recs.get(f.key)) for f in favs]
+
+
+@router.post("/homes/favorites", status_code=status.HTTP_201_CREATED)
+def add_favorite(body: FavoriteAdd, db: DB):
+    from app.homes.sweep import canonical
+    key = canonical(body.url)
+    rec = db.get(HomeListing, key)
+    if rec is None:
+        raise HTTPException(status_code=404, detail="库里没有这套房源，无法收藏")
+    fav = db.scalars(select(HomeFavorite).where(HomeFavorite.key == key)).first()
+    if fav is None:
+        fav = HomeFavorite(key=key)
+        db.add(fav)
+        db.commit()
+        db.refresh(fav)
+    return _favorite(fav, rec)
+
+
+@router.patch("/homes/favorites/{fav_id}")
+def update_favorite(fav_id: int, body: FavoriteUpdate, db: DB):
+    from datetime import UTC, datetime
+    fav = db.get(HomeFavorite, fav_id)
+    if fav is None:
+        raise HTTPException(status_code=404, detail="找不到这条收藏")
+    if body.status is not None:
+        fav.status = body.status
+    if body.note is not None:
+        fav.note = body.note
+    if body.score is not None:
+        fav.score = body.score or None
+    fav.updated_at = datetime.now(UTC)
+    db.commit()
+    return _favorite(fav, db.get(HomeListing, fav.key))
+
+
+@router.delete("/homes/favorites/{fav_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_favorite(fav_id: int, db: DB):
+    fav = db.get(HomeFavorite, fav_id)
+    if fav is None:
+        raise HTTPException(status_code=404, detail="找不到这条收藏")
+    db.delete(fav)
+    db.commit()
