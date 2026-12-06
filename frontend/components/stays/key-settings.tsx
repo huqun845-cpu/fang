@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {KeyRound} from 'lucide-react';
+import {KeyRound, Send} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card} from '@/components/ui/primitives';
 
@@ -10,6 +10,7 @@ interface KeyCheck {ok: boolean | null; remaining_credits?: number | null; detai
 interface Integrations {
   admin_password_set: boolean;
   firecrawl: {configured: boolean; source: 'saved' | 'env' | 'none'; hint: string; check?: KeyCheck};
+  telegram?: {configured: boolean; chat_id: string};
 }
 
 const SOURCE_LABEL = {saved: 'Saved on this page', env: 'From the server environment (FIRECRAWL_API_KEY)', none: 'Not set'};
@@ -76,5 +77,45 @@ export function KeySettings() {
       </form>
       <p className="stays-hint">Get a key at firecrawl.dev → API Keys. The key is checked with Firecrawl before it is saved, which costs no credits.</p>
     </Card>
+    {status.data && <TelegramCard data={status.data} firstTime={firstTime}/>}
   </main>;
+}
+
+function TelegramCard({data, firstTime}: {data: Integrations; firstTime: boolean}) {
+  const qc = useQueryClient();
+  const [token, setToken] = useState('');
+  const [password, setPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const tg = data.telegram;
+  const save = useMutation({
+    mutationFn: () => apiFetch<{bot: string; chat_id: string}>('/api/v1/admin/integrations/telegram', {
+      method: 'PUT', body: JSON.stringify({bot_token: token.trim(), admin_password: password, new_admin_password: firstTime ? newPassword : ''}),
+    }),
+    onSuccess: () => { setToken(''); qc.invalidateQueries({queryKey: ['integrations']}); },
+  });
+  const test = useMutation({
+    mutationFn: () => apiFetch('/api/v1/admin/integrations/telegram/test', {method: 'POST', body: JSON.stringify({admin_password: password})}),
+  });
+  const err = (save.error || test.error) as Error | null;
+  return <Card className="settings-card">
+    <div className="card-heading"><b><Send size={14}/> Telegram alerts</b><Badge tone={tg?.configured ? 'green' : 'amber'}>{tg?.configured ? 'CONNECTED' : 'NOT SET'}</Badge></div>
+    <ol className="settings-steps">
+      <li>In Telegram, open @BotFather, send <code>/newbot</code> and copy the token it gives you.</li>
+      <li>Open your new bot and send it any message, such as “hi”.</li>
+      <li>Paste the token below and save. The chat is found automatically.</li>
+    </ol>
+    <form className="settings-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+      <div className="field"><label htmlFor="tg">BOT TOKEN</label><input id="tg" type="password" autoComplete="off" placeholder="123456:ABC…" value={token} onChange={e => setToken(e.target.value)}/></div>
+      {firstTime
+        ? <div className="field"><label htmlFor="tgnp">CHOOSE AN ADMIN PASSWORD</label><input id="tgnp" type="password" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)}/></div>
+        : <div className="field"><label htmlFor="tgap">ADMIN PASSWORD</label><input id="tgap" type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)}/></div>}
+      {err && <p className="stays-error">{err.message}</p>}
+      {save.isSuccess && <p className="settings-ok">Connected to @{save.data.bot}. Press “Send test message” to check.</p>}
+      {test.isSuccess && <p className="settings-ok">Test message sent. Check Telegram.</p>}
+      <div className="stays-form-row">
+        <button className="btn" type="submit" disabled={!token.trim() || save.isPending || (firstTime ? newPassword.length < 8 : !password)}>{save.isPending ? 'Connecting…' : 'Save bot'}</button>
+        {tg?.configured && <button type="button" className="btn btn-ghost" disabled={!password || test.isPending} onClick={() => test.mutate()}>Send test message</button>}
+      </div>
+    </form>
+  </Card>;
 }

@@ -2,12 +2,13 @@
 import {useEffect, useMemo, useState} from 'react';
 import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {BedDouble, Bath, ChevronLeft, ChevronRight, Download, Repeat, Train, Trash2} from 'lucide-react';
+import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, LineChart, Repeat, Train, Trash2} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {
-  estimateCalls, filterParams, nightsBetween, PLATFORMS, platformLabel,
-  type Job, type Platform, type Schedule, type Stay, type StayFilterState, type StaysPage,
+  estimateCalls, filterParams, nightsBetween, PLATFORMS, platformLabel, sparkline, watchFromFilters,
+  type HistoryPoint, type Job, type Platform, type Schedule, type Stay, type StayAlert, type StayFilterState,
+  type StaysPage, type Watch,
 } from '@/lib/stays/types';
 
 const PAGE = 60;
@@ -43,6 +44,8 @@ export function StaysWorkbench() {
   const jobs = useQuery({queryKey: ['stay-jobs'], queryFn: () => apiFetch<Job[]>('/api/v1/stays/jobs'), retry: false,
     refetchInterval: q => (q.state.data?.some(j => j.status === 'running') ? 4000 : 30_000)});
   const schedules = useQuery({queryKey: ['stay-schedules'], queryFn: () => apiFetch<Schedule[]>('/api/v1/stays/schedules'), retry: false});
+  const watches = useQuery({queryKey: ['stay-watches'], queryFn: () => apiFetch<Watch[]>('/api/v1/stays/watches'), retry: false});
+  const alerts = useQuery({queryKey: ['stay-alerts'], queryFn: () => apiFetch<StayAlert[]>('/api/v1/stays/alerts?limit=20'), retry: false, refetchInterval: 60_000});
 
   useEffect(() => {
     if (!jobId && jobs.data?.length) setJobId(jobs.data[0].id);
@@ -74,6 +77,14 @@ export function StaysWorkbench() {
       qc.invalidateQueries({queryKey: ['stay-jobs']});
       qc.invalidateQueries({queryKey: ['stay-schedules']});
     },
+  });
+  const watch = useMutation({
+    mutationFn: (j: Job) => apiFetch<Watch>('/api/v1/stays/watches', {method: 'POST', body: JSON.stringify(watchFromFilters(filters, j.query.check_in, j.query.check_outs, 24))}),
+    onSuccess: () => { qc.invalidateQueries({queryKey: ['stay-watches']}); qc.invalidateQueries({queryKey: ['stay-schedules']}); },
+  });
+  const unwatch = useMutation({
+    mutationFn: (id: string) => apiFetch(`/api/v1/stays/watches/${id}`, {method: 'DELETE'}),
+    onSuccess: () => qc.invalidateQueries({queryKey: ['stay-watches']}),
   });
   const remove = useMutation({
     mutationFn: (id: string) => apiFetch(`/api/v1/stays/schedules/${id}`, {method: 'DELETE'}),
@@ -141,10 +152,13 @@ export function StaysWorkbench() {
               <option value="distance">Closest to station</option><option value="rating">Highest rated</option>
             </select>
             <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> Cheapest per building</label>
+            <button className="btn" onClick={() => watch.mutate(job)} disabled={watch.isPending}><Bell size={13}/> {watch.isSuccess ? 'Watching' : 'Alert me on changes'}</button>
             <a className="btn btn-ghost" href={exportUrl('xlsx')}><Download size={13}/> Excel</a>
             <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> Photo page</a>
           </div>
           <p className="stays-hint">{results.data ? `${results.data.total} matching stays` : 'Loading…'} · prices in MYR including the taxes each platform lists</p>
+          {watch.isSuccess && <p className="settings-ok">Watching these filters. Prices are re-collected every 24 hours; drops and new listings go to Telegram once it is set up under Settings.</p>}
+          {watch.error && <p className="stays-error">{(watch.error as Error).message}</p>}
           <div className="stays-grid">
             {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in}/>)}
           </div>
@@ -166,6 +180,23 @@ export function StaysWorkbench() {
             <small>{new Date(j.started_at).toLocaleString()} · {j.status === 'done' ? `${j.total} stays` : j.status}</small>
           </button>)}
           {!jobs.data?.length && <small className="stays-hint">Runs appear here.</small>}
+        </Card>
+        <Card>
+          <div className="card-heading"><b>Alerts</b><span>Latest changes</span></div>
+          {(alerts.data ?? []).map(a => <a key={a.id} className="stays-run" href={a.url || undefined} target="_blank" rel="noreferrer">
+            <b>{a.kind === 'drop' ? `Price drop RM ${Math.round(a.old_per_night ?? 0)} → ${Math.round(a.new_per_night ?? 0)}` : a.kind === 'new' ? `New · RM ${Math.round(a.new_per_night ?? 0)} / night` : 'Gone (likely booked)'}</b>
+            <small>{a.name.slice(0, 40)} · {a.bedrooms ?? '?'} BR · {a.station} {a.station_m != null ? `${a.station_m} m` : ''}</small>
+          </a>)}
+          {!alerts.data?.length && <small className="stays-hint">Changes to watched searches appear here after the next collection.</small>}
+        </Card>
+        <Card>
+          <div className="card-heading"><b>Watches</b><span>Alert on changes</span></div>
+          {(watches.data ?? []).map(w => <div key={w.id} className="stays-run">
+            <b>{w.name || `${w.check_in.slice(5)} watch`}</b>
+            <small>{[w.notify_drop && `drops ≥${w.drop_pct}%`, w.notify_new && 'new', w.notify_gone && 'gone'].filter(Boolean).join(' · ')}{w.max_per_night ? ` · ≤ RM ${w.max_per_night}` : ''}</small>
+            <button className="icon-btn" aria-label="Delete watch" onClick={() => unwatch.mutate(w.id)}><Trash2 size={14}/></button>
+          </div>)}
+          {!watches.data?.length && <small className="stays-hint">Filter the results, then press “Alert me on changes”.</small>}
         </Card>
         <Card>
           <div className="card-heading"><b>Repeating collections</b><span>Run by the server</span></div>
@@ -201,6 +232,7 @@ function JobPanel({job}: {job: Job}) {
 
 function StayCard({stay: s, checkOut, checkIn}: {stay: Stay; checkOut: string; checkIn: string}) {
   const [i, setI] = useState(0);
+  const [showHistory, setShowHistory] = useState(false);
   const price = s.prices[checkOut] ?? Object.values(s.prices)[0];
   const others = useMemo(() => Object.values(s.prices).filter(p => p.check_out !== price?.check_out), [s.prices, price]);
   const photo = safeUrl(s.photos[i]);
@@ -230,7 +262,27 @@ function StayCard({stay: s, checkOut, checkIn}: {stay: Stay; checkOut: string; c
         {s.group && <Badge tone={s.cheapest_in_group ? 'green' : 'amber'}>{s.cheapest_in_group ? 'Cheapest in building' : 'Cheaper elsewhere'} · {s.group_platforms.map(platformLabel).join(' / ')}</Badge>}
         {s.tags.slice(0, 2).map(t => <Badge key={t}>{t}</Badge>)}
       </div>
-      {safeUrl(price?.url) && <a className="source-link" href={safeUrl(price?.url)} target="_blank" rel="noreferrer">Book on {platformLabel(s.platform)} ↗</a>}
+      <div className="stays-card-links">
+        {safeUrl(price?.url) && <a className="source-link" href={safeUrl(price?.url)} target="_blank" rel="noreferrer">Book on {platformLabel(s.platform)} ↗</a>}
+        {price && <button className="source-link stays-link-btn" onClick={() => setShowHistory(!showHistory)}><LineChart size={12}/> Price history</button>}
+      </div>
+      {showHistory && price && <PriceHistory stay={s} checkIn={checkIn} checkOut={price.check_out}/>}
     </div>
   </Card>;
+}
+
+function PriceHistory({stay, checkIn, checkOut}: {stay: Stay; checkIn: string; checkOut: string}) {
+  const q = useQuery({
+    queryKey: ['stay-history', stay.platform, stay.listing_id, checkIn, checkOut],
+    queryFn: () => apiFetch<HistoryPoint[]>(`/api/v1/stays/history?${new URLSearchParams({platform: stay.platform, listing_id: stay.listing_id, check_in: checkIn, check_out: checkOut})}`),
+    retry: false,
+  });
+  const pts = (q.data ?? []).map(p => p.per_night);
+  if (q.isLoading) return <small className="stays-hint">Loading price history…</small>;
+  if (pts.length < 2) return <small className="stays-hint">{pts.length ? `Seen once at ${rm(pts[0])} / night. A line appears after the next collection.` : 'No history yet.'}</small>;
+  const lo = Math.min(...pts), hi = Math.max(...pts), last = pts.at(-1)!;
+  return <div className="stays-history">
+    <svg viewBox="0 0 220 48" role="img" aria-label="Price per night over time"><polyline points={sparkline(pts, 220, 48)} fill="none" stroke="var(--blue)" strokeWidth="2"/></svg>
+    <small className="stays-hint">{pts.length} checks · now {rm(last)} · low {rm(lo)} · high {rm(hi)}{last <= lo ? ' · lowest seen' : ''}</small>
+  </div>;
 }

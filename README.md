@@ -86,6 +86,14 @@ API (all under `/api/v1/stays`):
 | GET | `/jobs/{id}/export.xlsx`, `/export.html` | Excel with photos, or a standalone photo page, same filters |
 | POST/GET/DELETE | `/schedules` | Repeating runs, fixed dates or rolling (`days_ahead` + `nights`), every N hours |
 
+**Price history and alerts.** Every finished run stores a price snapshot per listing and date
+pair (`stay_snapshots`). A watch (`POST /api/v1/stays/watches`, or “Alert me on changes” on the
+page) compares each run with the previous run for the same dates and raises `new`, `drop`
+(≥ `drop_pct`) and `gone` alerts; a platform that returned nothing is never reported as gone.
+Alerts go to Telegram once a bot is saved on `/stays/settings` (send the bot one message first;
+the chat is found automatically). `GET /alerts` and `GET /history` serve the page. Migration
+`0002_stay_tracking` adds the tables.
+
 Repeating runs are started by the API process itself (set `STAYS_SCHEDULER=false` to turn this
 off). Without a server, run it from cron or Windows Task Scheduler:
 

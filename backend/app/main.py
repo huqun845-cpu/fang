@@ -9,6 +9,7 @@ from app.admin_settings import router as admin_router
 from app.api import router
 from app.core.config import settings
 from app.stays import routes as stays_routes
+from app.stays import tracking_routes
 from app.stays.schedule import scheduler_loop
 
 
@@ -33,6 +34,7 @@ app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origin_list,
 app.include_router(router, prefix=settings.api_v1_prefix)
 app.include_router(stays_routes.router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
+app.include_router(tracking_routes.router, prefix=settings.api_v1_prefix)
 
 @app.get("/")
 def root():

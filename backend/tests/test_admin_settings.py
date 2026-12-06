@@ -22,7 +22,9 @@ def admin(client, tmp_path, monkeypatch):
 def test_first_save_sets_admin_password_and_hides_key(admin):
     client, store = admin
     r = client.get("/api/v1/admin/integrations").json()
-    assert r == {"admin_password_set": False, "firecrawl": {"configured": False, "source": "none", "hint": ""}}
+    assert r["admin_password_set"] is False
+    assert r["firecrawl"] == {"configured": False, "source": "none", "hint": ""}
+    assert r["telegram"]["configured"] is False
     r = client.put("/api/v1/admin/integrations/firecrawl", json={"key": "fc-1234567890abcdef"})
     assert r.status_code == 400  # must choose a password first
     r = client.put("/api/v1/admin/integrations/firecrawl",

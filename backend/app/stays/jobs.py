@@ -1,7 +1,9 @@
 """Run a whole-area collection in the background and keep every result on disk."""
 import asyncio
 import json
+import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -12,6 +14,9 @@ from app.stays.alexandria import Caller, CallStats, budgeted
 from app.stays.merge import add_stations, group_same_building, merge_dates
 from app.stays.models import AREAS, Stay, StayQuery
 from app.stays.platforms import COLLECTORS
+
+log = logging.getLogger(__name__)
+OnFinish = Callable[["Job", list[Stay]], Awaitable[object]]
 
 
 class JobProgress(BaseModel):
@@ -65,8 +70,9 @@ async def collect(query: StayQuery, call: Caller, progress: JobProgress) -> list
 
 
 class JobStore:
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, on_finish: OnFinish | None = None):
         self.root = root
+        self.on_finish = on_finish
         self.jobs: dict[str, Job] = {}
         self.results: dict[str, list[Stay]] = {}
         self.tasks: set[asyncio.Task] = set()
@@ -91,6 +97,14 @@ class JobStore:
             job.status, job.error = "failed", str(exc)
             stays = []
         job.finished_at = datetime.now(UTC)
+        if self.on_finish is not None and job.status == "done":
+            try:
+                alerts = await self.on_finish(job, stays)
+                if alerts:
+                    job.progress.log.append(f"{len(alerts)} alerts raised")
+            except Exception as exc:  # tracking must not lose the run itself
+                log.exception("stay tracking failed for %s", job.id)
+                job.progress.log.append(f"price tracking failed: {exc}")
         self.save(job, stays)
 
     def save(self, job: Job, stays: list[Stay]) -> None:

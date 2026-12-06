@@ -66,3 +66,34 @@ export function estimateCalls(q: Pick<StayQuery, 'check_outs' | 'bedrooms' | 'pl
   if (q.platforms.includes('agoda')) per += q.agoda_max_pages;
   return per * dates;
 }
+
+export interface Watch {
+  id: string; name: string; check_in: string; check_outs: string[]; bedrooms: number[]; platforms: Platform[];
+  max_station_m: number | null; max_per_night: number | null; min_rating: number | null;
+  notify_new: boolean; notify_drop: boolean; notify_gone: boolean; drop_pct: number; active: boolean;
+}
+export interface StayAlert {
+  id: string; watch_id: string; kind: 'new' | 'drop' | 'gone'; key: string; check_out: string;
+  old_per_night: number | null; new_per_night: number | null; sent: boolean; send_error: string; created_at: string;
+  name: string; url: string; photo: string; platform: Platform; bedrooms: number | null; station: string; station_m: number | null;
+}
+export interface HistoryPoint {observed_at: string; per_night: number; total: number}
+
+/** Body for a watch built from the filters a person is looking at. */
+export function watchFromFilters(f: StayFilterState, checkIn: string, checkOuts: string[], everyHours: number | null) {
+  const max = parseFloat(f.max_per_night.replace(/[^\d.]/g, ''));
+  return {
+    name: `${checkIn.slice(5)} ${f.bedrooms.length ? f.bedrooms.map(b => (b === 4 ? '4+' : b)).join('/') + 'BR' : 'any BR'} · ${f.max_station_m >= 100000 ? 'any distance' : `≤${f.max_station_m} m`}`,
+    check_in: checkIn, check_outs: f.check_out ? [f.check_out] : checkOuts, bedrooms: f.bedrooms,
+    platforms: f.platform.length ? f.platform : ['booking', 'airbnb', 'agoda'],
+    max_station_m: f.max_station_m >= 100000 ? null : f.max_station_m,
+    max_per_night: Number.isFinite(max) ? max : null, every_hours: everyHours,
+  };
+}
+
+/** Points for a small price line: x across the width, y inverted so cheaper is lower. */
+export function sparkline(points: number[], width: number, height: number, pad = 4): string {
+  if (points.length < 2) return '';
+  const lo = Math.min(...points), hi = Math.max(...points), span = hi - lo || 1;
+  return points.map((v, i) => `${(pad + (i / (points.length - 1)) * (width - 2 * pad)).toFixed(1)},${(pad + (1 - (v - lo) / span) * (height - 2 * pad)).toFixed(1)}`).join(' ');
+}

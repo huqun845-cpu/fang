@@ -69,7 +69,9 @@ async def integrations(store: Store, check: bool = False):
     """Which keys are set (never the keys themselves). check=true also asks Firecrawl for credits."""
     key = firecrawl_key()
     out = {"admin_password_set": store.admin_password_set(),
-           "firecrawl": {"configured": bool(key), "source": key_source(), "hint": mask(key) if key else ""}}
+           "firecrawl": {"configured": bool(key), "source": key_source(), "hint": mask(key) if key else ""},
+           "telegram": {"configured": bool(store.get_key("telegram_bot_token") and store.get_key("telegram_chat_id")),
+                        "chat_id": store.get_key("telegram_chat_id")}}
     if check and key:
         out["firecrawl"]["check"] = await check_firecrawl_key(key)
     return out
@@ -92,3 +94,53 @@ async def set_firecrawl(body: KeyUpdate, store: Store):
 def delete_firecrawl(body: AdminAuth, store: Store):
     _verify(store, body.admin_password)
     return {"deleted": store.delete_key("firecrawl"), "source": key_source()}
+
+
+class TelegramUpdate(BaseModel):
+    bot_token: str = Field(min_length=20, max_length=120)
+    chat_id: str = Field(default="", max_length=40)
+    admin_password: str = Field(default="", max_length=200)
+    new_admin_password: str = Field(default="", max_length=200)
+
+
+@router.put("/integrations/telegram")
+async def set_telegram(body: TelegramUpdate, store: Store):
+    """Save the bot. Without a chat id, the chat of the latest message sent to the bot is used."""
+    from app.stays.notify import find_chat_id, telegram_call
+    _verify(store, body.admin_password, body.new_admin_password)
+    token = body.bot_token.strip()
+    try:
+        me = await telegram_call(token, "getMe")
+        chat = body.chat_id.strip() or await find_chat_id(token)
+    except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=f"Telegram did not accept this bot token: {exc}") from exc
+    if not chat:
+        bot = (me.get("result") or {}).get("username", "your bot")
+        raise HTTPException(status_code=400,
+                            detail=f"Send any message to @{bot} in Telegram first, then save again")
+    if body.new_admin_password:
+        _set_password(store, body.new_admin_password)
+    store.set_key("telegram_bot_token", token)
+    store.set_key("telegram_chat_id", chat)
+    return {"saved": True, "bot": (me.get("result") or {}).get("username", ""), "chat_id": chat}
+
+
+@router.post("/integrations/telegram/test")
+async def test_telegram(body: AdminAuth, store: Store):
+    from app.stays.notify import configured_sender
+    _verify(store, body.admin_password)
+    send = configured_sender()
+    if send is None:
+        raise HTTPException(status_code=400, detail="Telegram is not set up yet")
+    error = await send("找房系统：Telegram 提醒已接通。降价、新房源会发到这里。")
+    if error:
+        raise HTTPException(status_code=502, detail=f"Telegram refused the message: {error}")
+    return {"sent": True}
+
+
+@router.post("/integrations/telegram/delete")
+def delete_telegram(body: AdminAuth, store: Store):
+    _verify(store, body.admin_password)
+    removed = store.delete_key("telegram_bot_token")
+    store.delete_key("telegram_chat_id")
+    return {"deleted": removed}

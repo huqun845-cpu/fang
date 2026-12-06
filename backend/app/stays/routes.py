@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.core.config import settings
 from app.core.secrets import firecrawl_key
+from app.db import SessionLocal
 from app.stays.alexandria import Caller, StaysNotConfigured, alexandria_caller
 from app.stays.export import to_html, to_xlsx
 from app.stays.jobs import Job, JobStore
@@ -17,9 +18,15 @@ from app.stays.schedule import Schedule, ScheduleCreate, ScheduleStore
 router = APIRouter(prefix="/stays", tags=["stays"])
 
 
+async def _track(job: Job, stays: list[Stay]):
+    from app.stays.notify import configured_sender
+    from app.stays.tracking import process_run
+    return await process_run(SessionLocal, job, stays, configured_sender())
+
+
 @lru_cache
 def get_jobs() -> JobStore:
-    return JobStore(Path(settings.stays_data_dir))
+    return JobStore(Path(settings.stays_data_dir), on_finish=_track)
 
 
 @lru_cache

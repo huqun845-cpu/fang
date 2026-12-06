@@ -20,3 +20,20 @@ describe('stays helpers', () => {
     expect(two).toBeGreaterThan(one);
   });
 });
+
+import {sparkline, watchFromFilters} from '@/lib/stays/types';
+describe('watch helpers', () => {
+  it('builds a watch from filters', () => {
+    const w = watchFromFilters({check_out: '2026-12-12', bedrooms: [2, 4], max_station_m: 500, max_per_night: '300',
+      platform: [], cheapest_only: false, sort: 'price'}, '2026-12-08', ['2026-12-11', '2026-12-12'], 24);
+    expect(w.check_outs).toEqual(['2026-12-12']);
+    expect(w.max_per_night).toBe(300);
+    expect(w.platforms).toHaveLength(3);
+    expect(w.name).toContain('2/4+BR');
+  });
+  it('draws a sparkline with the cheapest point lowest', () => {
+    const pts = sparkline([300, 200], 100, 40).split(' ').map(p => p.split(',').map(Number));
+    expect(pts[0][1]).toBeLessThan(pts[1][1]);
+    expect(sparkline([1], 100, 40)).toBe('');
+  });
+});
