@@ -52,7 +52,7 @@ def create_quote(intent_id: str, payload: QuoteCreate, db: Session = Depends(get
         raise HTTPException(status_code=404, detail="Booking intent not found")
     latest = db.scalar(select(Quote).where(Quote.booking_intent_id == intent_id).order_by(Quote.version.desc()))
     quote = Quote(booking_intent_id=intent_id, version=(latest.version + 1 if latest else 1),
-                  **payload.model_dump(), currency=payload.currency.upper())
+                  **payload.model_dump(exclude={"currency"}), currency=payload.currency.upper())
     db.add(quote)
     db.flush()
     db.add(AuditEvent(actor="system", action="quote.created", entity_type="quote",
