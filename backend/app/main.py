@@ -25,7 +25,8 @@ async def lifespan(_: FastAPI):
     if settings.homes_scheduler:
         tasks.append(asyncio.create_task(homes_loop(
             SessionLocal, homes_routes.make_fetcher, homes_routes.make_sender,
-            homes_routes.sweep_config, homes_routes.make_html_fetcher)))
+            homes_routes.sweep_config, homes_routes.make_html_fetcher,
+            homes_routes.make_extractor)))
     yield
     for task in tasks:
         task.cancel()

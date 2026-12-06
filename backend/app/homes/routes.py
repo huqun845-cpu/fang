@@ -7,7 +7,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.collector.service import CollectorNotConfigured, Fetcher, firecrawl_fetcher
+from app.collector.service import (
+    CollectorNotConfigured,
+    Extractor,
+    Fetcher,
+    firecrawl_extractor,
+    firecrawl_fetcher,
+)
 from app.collector.sites import CITIES
 from app.core.config import settings
 from app.core.secrets import firecrawl_key
@@ -27,7 +33,7 @@ def sweep_config() -> dict:
             "deals": [d for d in split(settings.homes_deals) if d in ("rent", "buy")],
             "full_hours": settings.homes_full_hours, "fresh_minutes": settings.homes_fresh_minutes,
             "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches,
-            "max_details": settings.homes_max_details}
+            "max_details": settings.homes_max_details, "max_ai_pages": settings.homes_max_ai_pages}
 
 
 def make_fetcher() -> Fetcher | None:
@@ -40,6 +46,13 @@ def make_fetcher() -> Fetcher | None:
 def make_html_fetcher() -> Fetcher | None:
     try:
         return firecrawl_fetcher(firecrawl_key(), fmt="rawHtml")
+    except CollectorNotConfigured:
+        return None
+
+
+def make_extractor() -> Extractor | None:
+    try:
+        return firecrawl_extractor(firecrawl_key())
     except CollectorNotConfigured:
         return None
 
@@ -129,7 +142,8 @@ async def start_sweep(body: SweepRequest):
                                          deals=deals, max_pages=c["max_pages"],
                                          max_fetches=body.max_fetches or c["max_fetches"],
                                          send=make_sender(), fetch_html=make_html_fetcher(),
-                                         max_details=c["max_details"]))
+                                         max_details=c["max_details"], extract=make_extractor(),
+                                         max_ai_pages=c["max_ai_pages"]))
     _running.add(task)
     task.add_done_callback(_running.discard)
     return {"started": True, "kind": body.kind, "cities": cities, "deals": deals}

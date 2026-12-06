@@ -137,6 +137,10 @@ The API sweeps the rent and buy portals on its own and keeps every listing in th
 - Sources: PropertyGuru, iProperty, Mudah, EdgeProp, Speedhome, iBilik, Carousell (posts older than a
   year are skipped) and, for buying in KL and Selangor, bank auctions from settlers.com.my (reserve
   price, the site's estimate, tenure and auction date; past auctions are skipped).
+- If a site's page is long but the rules find no listings (the site changed its layout), up to
+  `HOMES_MAX_AI_PAGES` (20) pages per sweep are read with Firecrawl's AI JSON extraction instead
+  (about 5 credits a page). Extracted links must appear on the page, and a Telegram alert says the
+  site's rules need fixing.
 - A site that gave listings last time and none now raises a Telegram alert.
 - Cities and deals: `HOMES_CITIES=kl,sel`, `HOMES_DEALS=rent,buy`. `HOMES_SCHEDULER=false` turns it off.
 - `FIRECRAWL_SCRAPE_URL` can point at a self-hosted Firecrawl to read pages without credits.

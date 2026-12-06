@@ -37,6 +37,67 @@ def firecrawl_fetcher(api_key: str, timeout: float = 45.0, fmt: str = "markdown"
     return fetch
 
 
+Extractor = Callable[[str], Awaitable[list[dict]]]
+LISTING_SCHEMA = {
+    "type": "object",
+    "properties": {"listings": {"type": "array", "items": {"type": "object", "properties": {
+        "name": {"type": "string", "description": "building or project name"},
+        "title": {"type": "string"},
+        "address": {"type": "string"},
+        "price_rm": {"type": "number", "description": "monthly rent or sale price in RM"},
+        "bedrooms": {"type": "integer"},
+        "bathrooms": {"type": "integer"},
+        "size_sqft": {"type": "number"},
+        "url": {"type": "string", "description": "the listing's own link, exactly as on the page"},
+    }, "required": ["price_rm", "url"]}}},
+    "required": ["listings"],
+}
+EXTRACT_PROMPT = ("Every property listing card on this search results page: building name, title, address, "
+                  "price in RM, bedrooms, bathrooms, built-up size in sq ft and the listing's link. "
+                  "Copy links exactly; skip ads and anything that is not a listing.")
+
+
+def firecrawl_extractor(api_key: str, timeout: float = 90.0) -> Extractor:
+    """AI extraction of the listings on a page (Firecrawl JSON format, about 5 credits a page)."""
+    from app.core.config import settings
+
+    endpoint = settings.firecrawl_scrape_url or FIRECRAWL_URL
+    if not api_key and endpoint == FIRECRAWL_URL:
+        raise CollectorNotConfigured("FIRECRAWL_API_KEY is not set")
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+    async def extract(url: str) -> list[dict]:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.post(endpoint, headers=headers, json={
+                "url": url, "formats": [{"type": "json", "schema": LISTING_SCHEMA, "prompt": EXTRACT_PROMPT}]})
+            r.raise_for_status()
+            data = (r.json().get("data") or {}).get("json") or {}
+            rows = data.get("listings") if isinstance(data, dict) else None
+            return [x for x in rows or [] if isinstance(x, dict)]
+    return extract
+
+
+def from_extracted(rows: list[dict], source: str, page_md: str) -> list[ParsedListing]:
+    """Turn AI-extracted rows into listings, keeping only links that really are on the page."""
+    out = []
+    for x in rows:
+        url = str(x.get("url") or "").strip()
+        try:
+            price = round(float(x.get("price_rm") or 0))
+        except (TypeError, ValueError):
+            continue
+        if not url.startswith("https://") or url.split("?")[0] not in page_md or not 50 <= price < 100_000_000:
+            continue
+        size = x.get("size_sqft")
+        out.append(ParsedListing(
+            source=source, name=str(x.get("name") or x.get("title") or "")[:140],
+            title=str(x.get("title") or x.get("name") or "")[:140], area=str(x.get("address") or "")[:300],
+            price=price, bedrooms=str(x.get("bedrooms") or ""), bathrooms=str(x.get("bathrooms") or ""),
+            size_sqft=float(size) if isinstance(size, (int, float)) and 80 < size < 100_000 else None,
+            listed="", url=url, features=["ai extracted"]))
+    return out
+
+
 def _first_int(value: str) -> int:
     m = re.match(r"\d+", value or "")
     return int(m.group()) if m else 0

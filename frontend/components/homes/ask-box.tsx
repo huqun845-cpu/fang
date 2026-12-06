@@ -105,7 +105,7 @@ export function AskBox() {
           {last && <div className="stays-log">
             <div>上次{last.kind === 'full' ? '全量' : '增量'}：{new Date(last.started_at).toLocaleString('zh-CN', {timeZone: 'Asia/Kuala_Lumpur'})}{last.finished_at ? '' : '（进行中）'}</div>
             <div>读页 {last.fetches} · 房源 {last.read} · 新 {last.new} · 降价 {last.price_drops}</div>
-            {Object.entries(last.sources).map(([site, s]) => <div key={site}>{site}：{s.read} 条{s.errors ? `，失败 ${s.errors}` : ''}</div>)}
+            {Object.entries(last.sources).map(([site, s]) => <div key={site}>{site}：{s.read} 条{s.errors ? `，失败 ${s.errors}` : ''}{s.ai ? `，AI 提取 ${s.ai} 页` : ''}</div>)}
             {last.error && <div className="stays-error">{last.error}</div>}
           </div>}
           <button className="btn btn-ghost" type="button" disabled={sweep.isPending || !stats.data?.configured} onClick={() => sweep.mutate()}>

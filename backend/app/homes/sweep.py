@@ -17,7 +17,14 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.collector.parser import ParsedListing, parse_listings
-from app.collector.service import FETCH_ERRORS, Fetcher, _fetch_with_retry, keep
+from app.collector.service import (
+    FETCH_ERRORS,
+    Extractor,
+    Fetcher,
+    _fetch_with_retry,
+    from_extracted,
+    keep,
+)
 from app.collector.sites import CITIES, SearchCriteria, SiteQuery, build_queries
 from app.homes.models import HomeAlert, HomeListing, HomePrice, HomeSweep
 
@@ -73,6 +80,9 @@ def chains(city: str, deal: str, kind: str, max_pages: int) -> list[tuple[str, l
     return list(out.values())
 
 
+MIN_PAGE_CHARS = 3000  # a page this long with no listings found means the parser broke, not an empty page
+
+
 class Budget:
     def __init__(self, max_fetches: int):
         self.left = max_fetches
@@ -87,9 +97,10 @@ class Budget:
 
 
 async def read_chain(site: str, pages: list[str], fetch: Fetcher, budget: Budget,
-                     sem: asyncio.Semaphore) -> tuple[str, list[ParsedListing], int]:
+                     sem: asyncio.Semaphore, extract: Extractor | None = None,
+                     ai_budget: Budget | None = None) -> tuple[str, list[ParsedListing], int, int]:
     found: list[ParsedListing] = []
-    errors = 0
+    errors = ai = 0
     for url in pages:
         if not budget.take():
             break
@@ -101,10 +112,17 @@ async def read_chain(site: str, pages: list[str], fetch: Fetcher, budget: Budget
             errors += 1
             break
         parsed = parse_listings(md, site)
+        if not parsed and extract and ai_budget and len(md) >= MIN_PAGE_CHARS and ai_budget.take():
+            try:
+                async with sem:
+                    parsed = from_extracted(await extract(url), site, md)
+                ai += 1
+            except (*FETCH_ERRORS, LookupError) as exc:
+                log.info("homes: AI extraction failed on %s: %s", url, type(exc).__name__)
         if not parsed:
             break
         found += parsed
-    return site, found, errors
+    return site, found, errors, ai
 
 
 def upsert(db: Session, items: list[tuple[ParsedListing, str, str]], now: datetime
@@ -153,10 +171,13 @@ def health_alerts(db: Session, sweep: HomeSweep) -> list[HomeAlert]:
         return []
     out = []
     for site, before in (prev.sources or {}).items():
-        now_read = (sweep.sources or {}).get(site, {}).get("read", 0)
-        if before.get("read", 0) > 0 and now_read == 0:
+        now = (sweep.sources or {}).get(site, {})
+        if before.get("read", 0) > 0 and now.get("read", 0) == 0:
             out.append(HomeAlert(sweep_id=sweep.id, kind="health", key=site,
                                  note=f"{site} 上次采到 {before['read']} 条，这次 0 条"))
+        elif now.get("ai", 0) > 0 and not before.get("ai", 0):
+            out.append(HomeAlert(sweep_id=sweep.id, kind="health", key=site,
+                                 note=f"{site} 页面改版，解析规则读不出房源，已自动改用 AI 提取（每页约 5 credits）"))
     return out
 
 
@@ -164,7 +185,8 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
                     cities: list[str], deals: list[str], max_pages: int = 3,
                     max_fetches: int = 300, concurrency: int = 5,
                     send: Sender | None = None, fetch_html: Fetcher | None = None,
-                    max_details: int = 0) -> dict:
+                    max_details: int = 0, extract: Extractor | None = None,
+                    max_ai_pages: int = 0) -> dict:
     from app.homes.alerts import evaluate_watches, send_alerts
 
     with session_factory() as db:
@@ -174,21 +196,23 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
         sweep_id = sweep.id
 
     budget, sem = Budget(max_fetches), asyncio.Semaphore(concurrency)
+    ai_budget = Budget(max_ai_pages)
     tasks, labels = [], []
     for city in cities:
         for deal in deals:
             base = SearchCriteria(city=city, deal=deal)
             for site, pages in chains(city, deal, kind, max_pages):
-                tasks.append(read_chain(site, pages, fetch, budget, sem))
+                tasks.append(read_chain(site, pages, fetch, budget, sem, extract, ai_budget))
                 labels.append((city, deal, base))
     results = await asyncio.gather(*tasks)
 
     sources: dict[str, dict[str, int]] = {}
     items: list[tuple[ParsedListing, str, str]] = []
-    for (city, deal, base), (site, found, errors) in zip(labels, results, strict=True):
-        s = sources.setdefault(site, {"read": 0, "kept": 0, "errors": 0})
+    for (city, deal, base), (site, found, errors, ai) in zip(labels, results, strict=True):
+        s = sources.setdefault(site, {"read": 0, "kept": 0, "errors": 0, "ai": 0})
         s["read"] += len(found)
         s["errors"] += errors
+        s["ai"] += ai
         kept = [x for x in found if keep(x, base)]
         s["kept"] += len(kept)
         items += [(x, city, deal) for x in kept]
@@ -221,6 +245,7 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
             await send_alerts(db, alerts, send)
             db.commit()
         summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "details": details,
+                   "ai_pages": ai_budget.used,
                    "read": len(items), "new": len(new), "price_drops": len(drops),
                    "alerts": len(alerts), "sources": sources, "error": sweep.error}
     log.info("homes sweep %s", summary)
@@ -321,6 +346,7 @@ def due_kinds(db: Session, full_hours: float, fresh_minutes: float, now: datetim
 async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[[], Fetcher | None],
                      sender_factory: Callable[[], Sender | None], cfg: Callable[[], dict],
                      html_factory: Callable[[], Fetcher | None] | None = None,
+                     extractor_factory: Callable[[], Extractor | None] | None = None,
                      tick: float = 60) -> None:
     while True:
         try:
@@ -334,7 +360,9 @@ async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[
                                     deals=c["deals"], max_pages=c["max_pages"],
                                     max_fetches=c["max_fetches"], send=sender_factory(),
                                     fetch_html=html_factory() if html_factory else None,
-                                    max_details=c.get("max_details", 0))
+                                    max_details=c.get("max_details", 0),
+                                    extract=extractor_factory() if extractor_factory else None,
+                                    max_ai_pages=c.get("max_ai_pages", 0))
         except asyncio.CancelledError:
             raise
         except Exception:
