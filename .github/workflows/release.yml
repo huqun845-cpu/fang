@@ -1,0 +1,35 @@
+name: Package
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create source archive
+        run: |
+          mkdir -p dist
+          git archive --format=zip --prefix=kl-stay-finder-ai/ HEAD -o dist/kl-stay-finder-ai-source.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kl-stay-finder-ai-source
+          path: dist/kl-stay-finder-ai-source.zip
+  windows-api:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build API executable
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - name: Upload Windows API bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: kl-stay-finder-ai-windows-api
+          path: dist/KLStayFinderAPI
