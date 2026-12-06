@@ -59,6 +59,7 @@ class Parsed:
     furnished: bool = False
     property_type: str = "any"    # any | condo | landed | room
     sort: str = "price"           # price | deal | newest | cuts
+    auction: bool = False         # bank auction (lelong) only
 
     def describe(self) -> str:
         bits = [CITY_ZH.get(self.city) or (CITIES[self.city].name if self.city in CITIES else self.city),
@@ -78,6 +79,8 @@ class Parsed:
             bits.append("近地铁")
         if self.furnished:
             bits.append("带家具")
+        if self.auction:
+            bits.append("银行拍卖")
         if self.property_type != "any":
             bits.append({"condo": "公寓", "landed": "有地", "room": "单间"}[self.property_type])
         return " · ".join(bits)
@@ -92,8 +95,9 @@ def parse(q: str) -> Parsed:
     p = Parsed()
     if re.search(r"日租|短租|每晚|一晚|晚上?\d|民宿|airbnb|酒店|住几晚|入住|退房|\d+晚", t):
         p.deal = "stay"
-    elif re.search(r"买|购|出售|售价|for sale|\bbuy\b|首付|贷款", t):
+    elif re.search(r"买|购|出售|售价|for sale|\bbuy\b|首付|贷款|拍卖|法拍|银拍|lelong|auction", t):
         p.deal = "buy"
+    p.auction = p.deal == "buy" and bool(re.search(r"拍卖|法拍|银拍|lelong|auction", t))
     for key, pat in CITY_WORDS:
         if re.search(pat, t):
             p.city, p.city_given = key, True
@@ -172,11 +176,15 @@ def _median_psf(db: Session, rows: list[HomeListing]) -> dict[str, float]:
 def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
     first = r.first_seen if r.first_seen.tzinfo else r.first_seen.replace(tzinfo=UTC)
     below = round((1 - r.psf / median) * 100) if median and r.psf else None
+    feats = r.features or []
+    auction = next((f.split(" ", 1)[1] for f in feats if f.startswith("auction ")), None)
+    estimate = next((f.split(" ", 1)[1] for f in feats if f.startswith("estimate ")), None)
     return {"source": r.source, "name": r.name, "title": r.title, "area": r.area, "url": r.url,
             "price": r.price, "first_price": r.first_price, "price_cuts": r.price_cuts,
             "bedrooms": r.bedrooms, "bathrooms": r.bathrooms, "size_sqft": r.size_sqft, "psf": r.psf,
             "features": r.features, "days_listed": (datetime.now(UTC) - first).days,
             "below_building_pct": below, "other_sites": others,
+            "auction_date": auction, "auction_estimate": estimate,
             "photo": (r.photos or [None])[0], "photos": r.photos or [], "furnishing": r.furnishing,
             "lat": r.lat, "lon": r.lon, "station": r.station, "station_line": r.station_line,
             "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station_m is not None else None}
@@ -203,6 +211,8 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
     if p.furnished:
         rows = [r for r in rows if r.furnishing == "fully furnished"
                 or (r.furnishing is None and "fully furnished" in (r.features or []))]
+    if p.auction:
+        rows = [r for r in rows if "bank auction" in (r.features or [])]
     if p.property_type == "room":
         rows = [r for r in rows if r.source == "iBilik" or "room" in (r.title or "").lower()] or rows
     # one entry per unit across sites: the cheapest
@@ -235,6 +245,10 @@ def summarize(p: Parsed, items: list[dict], total: int) -> str:
     pick = f"首推 {top['name'] or top['title']}（{top['source']}，RM{top['price']:,}{unit}"
     if top.get("below_building_pct") and top["below_building_pct"] > 0:
         pick += f"，比同楼盘便宜 {top['below_building_pct']}%"
+    if top.get("auction_date"):
+        pick += f"，{top['auction_date']} 开拍"
+        if top.get("auction_estimate"):
+            pick += f"，估值 {top['auction_estimate']}"
     if top.get("price_cuts"):
         pick += f"，降过 {top['price_cuts']} 次价"
     if top.get("station") and top.get("station_m") is not None and top["station_m"] <= 2000:

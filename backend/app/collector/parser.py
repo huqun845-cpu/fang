@@ -68,6 +68,10 @@ def _features(source: str, text: str) -> list[str]:
 
 
 def parse_listings(markdown: str, source: str) -> list[ParsedListing]:
+    if source == "Carousell":
+        return parse_carousell(markdown)
+    if source == "Settlers":
+        return parse_auctions(markdown)
     text_all = _IMG.sub("", markdown).replace("\\\\\n", "\n").replace("\\\n", "\n")
     out: list[ParsedListing] = []
     seen: set[str] = set()
@@ -124,4 +128,97 @@ def parse_listings(markdown: str, source: str) -> list[ParsedListing]:
                                  price=round(price), bedrooms=beds, bathrooms=baths,
                                  size_sqft=_size(text), listed=listed, url=url,
                                  features=_features(source, f"{title} {name}")))
+    return out
+
+
+# Carousell: each card is [![title](photo)\\ title \\ RM1,234](https://www.carousell.com.my/p/...)
+# followed by the description, up to "[See listing details]". The seller's avatar before it says
+# how long ago the listing went up.
+_C_CARD = re.compile(r"\[!\[[^\]]*\]\(https://media\.karousell\.com/[^)]+\)(?:\\+\n)+(.+?)(?:\\+\n)+"
+                     r"RM\s?([\d,]+)(?:\.\d+)?\]\((https://www\.carousell\.com\.my/p/[^)?\s]+)")
+_C_AGE = re.compile(r"(\d+)\s+(minute|hour|day|week|month|year)s?\s+ago", re.IGNORECASE)
+_C_BEDS = re.compile(r"(?:bed\s?rooms?|rooms?|bilik)\s*[-:]\s*(\d)|(\d)\s*(?:\+\s*\d\s*)?(?:r\b|rooms?\b|bed\s?rooms?|"
+                     r"bilik(?! air)|br\b)", re.IGNORECASE)
+_C_BATHS = re.compile(r"(?:bath\s?rooms?|bilik air)\s*[-:]\s*(\d)|(\d)\s*(?:b\b|baths?\b|bath\s?rooms?|bilik air)",
+                      re.IGNORECASE)
+_C_SIZE = re.compile(r"(\d[\d,]{2,5})\s*(?:sq\.?\s?ft|sqft|sf\b|kaki persegi)", re.IGNORECASE)
+
+
+def _first(m: re.Match | None) -> str:
+    return next((g for g in m.groups() if g), "") if m else ""
+
+
+def parse_carousell(markdown: str) -> list[ParsedListing]:
+    out: list[ParsedListing] = []
+    seen: set[str] = set()
+    for m in _C_CARD.finditer(markdown):
+        title = m.group(1).replace("\\", "").strip()
+        url = m.group(3).rstrip("/") + "/"
+        if url in seen:
+            continue
+        seen.add(url)
+        age = _C_AGE.search(markdown[max(0, m.start() - 300):m.start()])
+        if age and age.group(2).lower() == "year":
+            continue  # bumped years-old posts are rarely still available
+        end = markdown.find("[See listing details]", m.end())
+        desc = markdown[m.end():end if end > 0 else m.end() + 1500]
+        text = f"{title}\n{desc}"
+        price = int(m.group(2).replace(",", ""))
+        if not 100 <= price < 100_000_000:
+            continue
+        size = _C_SIZE.search(text)
+        name = re.sub(r"\[(?:wtr|wts|for rent|for sale)\]|\b(?:for rent|for sale|untuk disewa|disewa)\b",
+                      "", title, flags=re.IGNORECASE).strip(" -|,") or title
+        out.append(ParsedListing(
+            source="Carousell", name=name[:140], title=title[:140], area=title[:140], price=price,
+            bedrooms=_first(_C_BEDS.search(text)), bathrooms=_first(_C_BATHS.search(text)),
+            size_sqft=_size(size.group(0)) if size else None,
+            listed=age.group(0) if age else "", url=url, features=_features("Carousell", text)))
+    return out
+
+
+# settlers.com.my auction cards: "## [address](https://settlers.com.my/property/...)", the reserve
+# price and the site's estimate, size, tenure and "Auction Date: 7 Dec 2026".
+_A_CARD = re.compile(r"^## \[([^\]]+)\]\((https://settlers\.com\.my/property/[^)]+)\)", re.MULTILINE)
+_A_PRICES = re.compile(r"^- RM([\d,]+)\s*\n(?:- RM([\d,]+))?", re.MULTILINE)
+_A_DATE = re.compile(r"Auction Date:\s*(\d{1,2} \w{3} \d{4})")
+_A_BELOW = re.compile(r"(\d+)% BELOW ESTIMATE")
+_A_TENURE = re.compile(r"^- (Freehold|Leasehold)", re.MULTILINE)
+_BUILDING_WORDS = re.compile(r"condo|residen|suite|apartment|court|tower|park|villa|heights|vista|"
+                             r"pangsapuri|kondominium|mansion|square|city", re.IGNORECASE)
+
+
+def parse_auctions(markdown: str, today=None) -> list[ParsedListing]:
+    from datetime import UTC, datetime, timedelta
+
+    today = today or (datetime.now(UTC) + timedelta(hours=8)).date()
+    cards = list(_A_CARD.finditer(markdown))
+    out = []
+    for i, m in enumerate(cards):
+        block = markdown[m.end():cards[i + 1].start() if i + 1 < len(cards) else len(markdown)]
+        prices, date = _A_PRICES.search(block), _A_DATE.search(block)
+        if not prices or not date:
+            continue
+        try:
+            when = datetime.strptime(date.group(1), "%d %b %Y").replace(tzinfo=UTC).date()
+        except ValueError:
+            continue
+        if when < today:
+            continue  # past auction
+        address = m.group(1).strip()
+        parts = [p.strip() for p in address.split(",")]
+        name = next((p for p in parts[1:] if _BUILDING_WORDS.search(p)), parts[1] if len(parts) > 1 else address)
+        features = ["bank auction", f"auction {when.isoformat()}"]
+        if prices.group(2):
+            features.append(f"estimate RM{prices.group(2)}")
+        below = _A_BELOW.search(block)
+        if below:
+            features.append(f"{below.group(1)}% below estimate")
+        tenure = _A_TENURE.search(block)
+        if tenure:
+            features.append(tenure.group(1).lower())
+        out.append(ParsedListing(
+            source="Settlers", name=name[:140], title=f"Bank auction: {address}"[:140], area=address[:300],
+            price=int(prices.group(1).replace(",", "")), bedrooms="", bathrooms="",
+            size_sqft=_size(block.replace("**", "")), listed=f"auction {when.isoformat()}", url=m.group(2), features=features))
     return out

@@ -83,6 +83,7 @@ export function AskBox() {
                 {item.station && <span>{item.station} 步行 {item.walk_min} 分钟</span>}
               </div>
               <div className="chip-row">
+                {item.auction_date && <Badge tone="red">银行拍卖 · {item.auction_date} 开拍{item.auction_estimate ? ` · 估值 ${item.auction_estimate}` : ''}</Badge>}
                 {(item.below_building_pct ?? 0) > 0 && <Badge tone="green">比同楼盘便宜 {item.below_building_pct}%</Badge>}
                 {(item.price_cuts ?? 0) > 0 && <Badge tone="amber"><TrendingDown size={11}/> 降过 {item.price_cuts} 次（原 RM{item.first_price?.toLocaleString('en-MY')}）</Badge>}
                 {item.furnishing && <Badge>{({'fully furnished': '全家具', 'partially furnished': '部分家具', unfurnished: '无家具'} as Record<string, string>)[item.furnishing] ?? item.furnishing}</Badge>}

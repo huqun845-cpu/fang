@@ -43,6 +43,9 @@ CITIES: dict[str, City] = {c.key: c for c in [
          "sarawak", ("sarawak",)),
 ]}
 
+# Bank auction (lelong) listings by state on settlers.com.my, Klang Valley only (checked Dec 2026)
+AUCTION_STATES = {"kl": "kuala-lumpur", "sel": "selangor", "cyb": "selangor"}
+
 STATE_WORDS = ("kuala lumpur", "selangor", "putrajaya", "penang", "pulau pinang", "johor",
                "negeri sembilan", "melaka", "malacca", "sabah", "sarawak", "perak", "pahang", "kedah")
 
@@ -117,6 +120,12 @@ def build_queries(c: SearchCriteria, page: int = 1) -> list[SiteQuery]:
         queries.append(SiteQuery("Speedhome", f"https://speedhome.com/rent/{city.speedhome}"))
     if page == 1 and rent and (c.property_type == "room" or c.bedrooms == 1):
         queries.append(SiteQuery("iBilik", f"https://www.ibilik.com/locations/malaysia/{city.ibilik}"))
+    if page == 1 and c.property_type != "room":
+        slug = city.name.lower().replace(" ", "-")
+        queries.append(SiteQuery("Carousell", f"https://www.carousell.com.my/property/"
+                                 f"{'rentals' if rent else 'for-sale'}/{slug}/q-{'635' if rent else '636'}/"))
+    if page == 1 and not rent and c.city in AUCTION_STATES and c.property_type != "room":
+        queries.append(SiteQuery("Settlers", f"https://settlers.com.my/state/{AUCTION_STATES[c.city]}/"))
     if page == 1:
         term = f"{city.name} {'rent' if rent else 'buy'} property"
         queries.append(SiteQuery("Facebook", "https://www.facebook.com/search/groups/?q=" + quote(term),
