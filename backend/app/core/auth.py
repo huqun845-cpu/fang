@@ -1,7 +1,8 @@
-"""Site sign-in: one password (the admin password), a signed HttpOnly cookie, checked on every API call.
+"""Site sign-in: a username and password, a signed HttpOnly cookie, checked on every API call.
 
-Turned on with SITE_LOGIN=true. The web app sends the cookie through its /api/backend proxy, so
-the browser never talks to the API directly and the cookie never reaches page scripts.
+Off by default. The settings page turns it on and changes the username and password (default
+admin / 123456). The web app sends the cookie through its /api/backend proxy, so the browser never
+talks to the API directly and page scripts never see the cookie.
 """
 import hashlib
 import hmac
@@ -33,21 +34,26 @@ def valid_token(key: bytes, token: str, now: float | None = None) -> bool:
     return hmac.compare_digest(sig, good)
 
 
+def login_required() -> bool:
+    return get_secret_store().login_config()["enabled"]
+
+
 def signed_in(request: Request) -> bool:
     token = request.cookies.get(COOKIE, "")
     return bool(token) and valid_token(get_secret_store().session_key(), token)
 
 
 async def require_login(request: Request, call_next):
-    """Middleware: with SITE_LOGIN on, every API path except sign-in and health needs a session."""
+    """Middleware: with login on, every API path except sign-in and health needs a session."""
     path = request.url.path
-    if (settings.site_login and path.startswith("/api/") and request.method != "OPTIONS"
-            and not path.startswith(OPEN_PATHS) and not signed_in(request)):
+    if (path.startswith("/api/") and request.method != "OPTIONS" and not path.startswith(OPEN_PATHS)
+            and login_required() and not signed_in(request)):
         return JSONResponse({"detail": "Sign in first"}, status_code=401)
     return await call_next(request)
 
 
 class Login(BaseModel):
+    username: str = Field(min_length=1, max_length=80)
     password: str = Field(min_length=1, max_length=200)
     remember: bool = True
 
@@ -60,14 +66,12 @@ def _secure(request: Request) -> bool:
 @router.post("/login", status_code=status.HTTP_204_NO_CONTENT)
 def login(body: Login, request: Request, response: Response):
     store = get_secret_store()
-    if not store.admin_password_set():
-        raise HTTPException(status_code=503, detail="No site password is set on the server (ADMIN_PASSWORD).")
     try:
-        store.check_admin(body.password)
+        store.check_login(body.username, body.password)
     except AdminAuthError as exc:
         locked = "Too many" in str(exc)
         raise HTTPException(status_code=429 if locked else 401,
-                            detail="尝试太多次，请一分钟后再试" if locked else "密码不对") from exc
+                            detail="尝试太多次，请一分钟后再试" if locked else "账号或密码不对") from exc
     days = settings.session_days if body.remember else 1
     response.set_cookie(COOKIE, make_token(store.session_key(), days),
                         max_age=days * 86400 if body.remember else None,
@@ -81,5 +85,5 @@ def logout(response: Response):
 
 @router.get("/me")
 def me(request: Request):
-    return {"required": settings.site_login, "signed_in": (not settings.site_login) or signed_in(request),
-            "password_set": get_secret_store().admin_password_set()}
+    required = login_required()
+    return {"required": required, "signed_in": (not required) or signed_in(request)}

@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {KeyRound, Send} from 'lucide-react';
+import {KeyRound, Lock, Send} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card} from '@/components/ui/primitives';
 
@@ -77,6 +77,7 @@ export function KeySettings() {
       </form>
       <p className="stays-hint">Get a key at firecrawl.dev → API Keys. The key is checked with Firecrawl before it is saved, which costs no credits.</p>
     </Card>
+    {status.data && <LoginCard firstTime={firstTime}/>}
     {status.data && <TelegramCard data={status.data} firstTime={firstTime}/>}
   </main>;
 }
@@ -117,5 +118,64 @@ function TelegramCard({data, firstTime}: {data: Integrations; firstTime: boolean
         {tg?.configured && <button type="button" className="btn btn-ghost" disabled={!password || test.isPending} onClick={() => test.mutate()}>Send test message</button>}
       </div>
     </form>
+  </Card>;
+}
+
+interface LoginConfig {enabled: boolean; username: string; default_password: boolean}
+
+function LoginCard({firstTime}: {firstTime: boolean}) {
+  const qc = useQueryClient();
+  const cfg = useQuery({queryKey: ['login-settings'], queryFn: () => apiFetch<LoginConfig>('/api/v1/admin/login'), retry: false});
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [username, setUsername] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [admin, setAdmin] = useState('');
+  const [newAdmin, setNewAdmin] = useState('');
+  const on = enabled ?? cfg.data?.enabled ?? false;
+  const save = useMutation({
+    mutationFn: () => apiFetch<LoginConfig>('/api/v1/admin/login', {method: 'PUT', body: JSON.stringify({
+      enabled: on, username: username.trim(), new_password: newPw,
+      admin_password: admin, new_admin_password: firstTime ? newAdmin : '',
+    })}),
+    onSuccess: data => {
+      qc.setQueryData(['login-settings'], data);
+      setEnabled(null); setUsername(''); setNewPw(''); setConfirm(''); setAdmin(''); setNewAdmin('');
+      // Changing the login signs everyone out, this browser included.
+      if (data.enabled) window.location.href = '/login?next=/stays/settings';
+    },
+  });
+  const error = newPw && newPw.length < 6 ? '新密码至少 6 位' : newPw !== confirm && confirm ? '两次输入的新密码不一样' : '';
+  const changed = cfg.data && (on !== cfg.data.enabled || username.trim() || newPw);
+  const authOk = firstTime ? newAdmin.length >= 8 : !!admin;
+
+  return <Card className="settings-card">
+    <div className="card-heading"><b><Lock size={14}/> 网站登录</b>
+      {cfg.data && <Badge tone={cfg.data.enabled ? 'green' : 'amber'}>{cfg.data.enabled ? '已开启' : '已关闭'}</Badge>}</div>
+    {cfg.data && <form className="settings-form" onSubmit={e => { e.preventDefault(); if (!error) save.mutate(); }}>
+      <label className="login-switch">
+        <input type="checkbox" checked={on} onChange={e => setEnabled(e.target.checked)}/>
+        <span className="login-switch-track"><i/></span>
+        <span><b>打开网站前要先登录</b><small>当前账号：{cfg.data.username}{cfg.data.default_password ? '（还是默认密码 123456）' : ''}</small></span>
+      </label>
+      {!on && <p className="login-note">登录关闭时，任何知道网址的人都能打开网站、搜索和发起采集，会消耗你的 Firecrawl 额度。建议开启。</p>}
+      {on && cfg.data.default_password && !newPw && <p className="login-note">默认密码 123456 很容易被猜到。开启登录时请顺便改一个新密码。</p>}
+      <div className="field"><label htmlFor="lu">账号（不改就留空）</label>
+        <input id="lu" autoComplete="off" placeholder={cfg.data.username} value={username} onChange={e => setUsername(e.target.value)}/></div>
+      <div className="field"><label htmlFor="lp">新密码（不改就留空）</label>
+        <input id="lp" type="password" autoComplete="new-password" value={newPw} onChange={e => setNewPw(e.target.value)}/></div>
+      {newPw && <div className="field"><label htmlFor="lc">再输一次新密码</label>
+        <input id="lc" type="password" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)}/></div>}
+      {firstTime
+        ? <div className="field"><label htmlFor="lnap">设置管理密码（以后改设置要用，至少 8 位）</label>
+            <input id="lnap" type="password" autoComplete="new-password" value={newAdmin} onChange={e => setNewAdmin(e.target.value)}/></div>
+        : <div className="field"><label htmlFor="lap">管理密码（保存设置需要）</label>
+            <input id="lap" type="password" autoComplete="current-password" value={admin} onChange={e => setAdmin(e.target.value)}/></div>}
+      {(error || save.error) && <p className="stays-error">{error || (save.error as Error).message}</p>}
+      {save.isSuccess && <p className="settings-ok">已保存。</p>}
+      <div className="stays-form-row">
+        <button className="btn" type="submit" disabled={!changed || !!error || (newPw !== '' && newPw !== confirm) || !authOk || save.isPending}>{save.isPending ? '保存中…' : '保存登录设置'}</button>
+      </div>
+    </form>}
   </Card>;
 }

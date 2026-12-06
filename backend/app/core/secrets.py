@@ -17,6 +17,8 @@ from app.core.config import settings
 PBKDF2_ROUNDS = 240_000
 MAX_FAILURES = 5
 LOCK_SECONDS = 60
+DEFAULT_LOGIN_USER = "admin"
+DEFAULT_LOGIN_PASSWORD = "123456"
 
 
 class AdminAuthError(PermissionError):
@@ -34,6 +36,8 @@ class SecretStore:
         self._lock = threading.Lock()
         self._failures = 0
         self._locked_until = 0.0
+        self._login_failures = 0
+        self._login_locked_until = 0.0
 
     def _read(self) -> dict:
         if not self.path.exists():
@@ -85,17 +89,58 @@ class SecretStore:
             data["admin"] = {"salt": salt.hex(), "hash": _hash(new_password, salt)}
             self._write(data)
 
+    # ---- site login (off by default; turned on and changed from the settings page)
+
+    def login_config(self) -> dict:
+        """enabled, username, and whether the password is still the default one."""
+        login = self._read().get("login") or {}
+        return {"enabled": bool(login.get("enabled", False)),
+                "username": login.get("username") or DEFAULT_LOGIN_USER,
+                "default_password": "hash" not in login}
+
+    def check_login(self, username: str, password: str) -> None:
+        if time.monotonic() < self._login_locked_until:
+            raise AdminAuthError("Too many wrong passwords. Try again in a minute.")
+        login = self._read().get("login") or {}
+        user_ok = hmac.compare_digest(username.strip().encode(),
+                                      (login.get("username") or DEFAULT_LOGIN_USER).encode())
+        if "hash" in login:
+            pw_ok = hmac.compare_digest(_hash(password, bytes.fromhex(login["salt"])), login["hash"])
+        else:
+            pw_ok = hmac.compare_digest(password.encode(), DEFAULT_LOGIN_PASSWORD.encode())
+        if not (user_ok and pw_ok):
+            self._login_failures += 1
+            if self._login_failures >= MAX_FAILURES:
+                self._login_failures, self._login_locked_until = 0, time.monotonic() + LOCK_SECONDS
+            raise AdminAuthError("Wrong username or password")
+        self._login_failures = 0
+
+    def set_login(self, enabled: bool | None = None, username: str = "", new_password: str = "") -> None:
+        if new_password and len(new_password) < 6:
+            raise ValueError("The password needs at least 6 characters")
+        with self._lock:
+            data = self._read()
+            login = data.setdefault("login", {})
+            if enabled is not None:
+                login["enabled"] = enabled
+            if username.strip():
+                login["username"] = username.strip()
+            if new_password:
+                salt = secrets.token_bytes(16)
+                login["salt"], login["hash"] = salt.hex(), _hash(new_password, salt)
+            self._write(data)
+
     def session_key(self) -> bytes:
-        """Signs login cookies. Random per server, and tied to the current admin password, so
-        changing the password signs everyone out."""
+        """Signs login cookies. Random per server, and tied to the current login, so changing the
+        username or password signs everyone out."""
         with self._lock:
             data = self._read()
             if "session_secret" not in data:
                 data["session_secret"] = secrets.token_hex(32)
                 self._write(data)
-        stored = (data.get("admin") or {}).get("hash", "")
-        pw = hashlib.sha256((self.env_admin_password or stored).encode()).hexdigest()
-        return hashlib.sha256(f"{data['session_secret']}:{pw}".encode()).digest()
+        login = data.get("login") or {}
+        who = f"{login.get('username') or DEFAULT_LOGIN_USER}:{login.get('hash', 'default')}"
+        return hashlib.sha256(f"{data['session_secret']}:{who}".encode()).digest()
 
     # ---- keys
 

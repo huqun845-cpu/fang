@@ -81,6 +81,7 @@ echo
 echo "Done. Open $URL"
 echo "  (the first visit can take a minute while the HTTPS certificate is issued;"
 echo "   ports 80 and 443 must be open in the server's firewall)"
-echo "  Password: $SITE_PASSWORD   (enter it on the login page)"
+echo "  Admin password (for the settings page): $SITE_PASSWORD"
+echo "  Site login is off; switch it on under Short stays → Settings (default admin / 123456)."
 echo "The admin password on the settings page is the same password."
 echo "Logs: cd $DIR/deploy && docker compose -f compose.server.yml logs -f api"

@@ -12,8 +12,6 @@ class Settings(BaseSettings):
     stays_scheduler: bool = True
     secrets_file: str = "./data/secrets.json"
     admin_password: str = ""
-    # When true every page and API call needs a signed-in session (the login page sets it).
-    site_login: bool = False
     session_days: int = 30
     # Page reads for rent/buy. Point this at a self-hosted Firecrawl to read pages without credits.
     firecrawl_scrape_url: str = "https://api.firecrawl.dev/v2/scrape"

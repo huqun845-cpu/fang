@@ -17,18 +17,17 @@ function safeNext(raw: string | null) {
 
 export function LoginForm() {
   const next = safeNext(useSearchParams().get('next'));
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
   const [remember, setRemember] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [noPassword, setNoPassword] = useState(false);
 
   useEffect(() => {
     fetch('/api/backend/api/v1/auth/me', {cache: 'no-store'}).then(r => r.ok ? r.json() : null).then(me => {
       if (!me) return;
-      if (me.signed_in && me.required) window.location.replace(next);
-      setNoPassword(!me.password_set);
+      if (me.signed_in) window.location.replace(next);
     }).catch(() => undefined);
   }, [next]);
 
@@ -38,7 +37,7 @@ export function LoginForm() {
     setError('');
     try {
       const r = await fetch('/api/backend/api/v1/auth/login', {
-        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password, remember}),
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({username, password, remember}),
       });
       if (r.ok) { window.location.replace(next); return; }
       const body = await r.json().catch(() => null);
@@ -72,13 +71,17 @@ export function LoginForm() {
         <div className="brand login-brand-mobile"><span className="brand-mark">K</span><span><b>KL Stay Finder</b><small>STAY SMARTER</small></span></div>
         <span className="login-lock"><Lock size={20}/></span>
         <h2>欢迎回来</h2>
-        <p className="login-sub">输入站点密码进入你的找房工作台</p>
+        <p className="login-sub">登录进入你的找房工作台</p>
 
-        {noPassword && <p className="login-note">服务器还没设置站点密码。在服务器的 deploy/.env 里设置 ADMIN_PASSWORD 后重启即可。</p>}
+        <label className="login-label" htmlFor="username">账号</label>
+        <div className="login-input login-input-user">
+          <input id="username" autoComplete="username" autoFocus required value={username}
+                 onChange={e => { setUsername(e.target.value); setError(''); }} placeholder="账号"/>
+        </div>
 
         <label className="login-label" htmlFor="password">密码</label>
         <div className={`login-input ${error ? 'has-error' : ''}`}>
-          <input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" autoFocus required
+          <input id="password" type={show ? 'text' : 'password'} autoComplete="current-password" required
                  value={password} onChange={e => { setPassword(e.target.value); setError(''); }} placeholder="••••••••"/>
           <button type="button" className="login-eye" aria-label={show ? '隐藏密码' : '显示密码'} onClick={() => setShow(!show)}>
             {show ? <EyeOff size={16}/> : <Eye size={16}/>}
@@ -90,8 +93,8 @@ export function LoginForm() {
           <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)}/> 30 天内记住我
         </label>
 
-        <button className="btn login-submit" disabled={busy || !password}>{busy ? <span className="login-spinner"/> : '登录'}</button>
-        <p className="login-hint">密码在安装完成时显示，也保存在服务器 deploy/.env 的 SITE_PASSWORD。</p>
+        <button className="btn login-submit" disabled={busy || !password || !username}>{busy ? <span className="login-spinner"/> : '登录'}</button>
+        <p className="login-hint">账号和密码可以在“日租 → 设置 → 网站登录”里修改。</p>
       </form>
     </main>
   </div>;

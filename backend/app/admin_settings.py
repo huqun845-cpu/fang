@@ -144,3 +144,30 @@ def delete_telegram(body: AdminAuth, store: Store):
     removed = store.delete_key("telegram_bot_token")
     store.delete_key("telegram_chat_id")
     return {"deleted": removed}
+
+
+class LoginUpdate(BaseModel):
+    admin_password: str = Field(default="", max_length=200)
+    new_admin_password: str = Field(default="", max_length=200)
+    enabled: bool | None = None
+    username: str = Field(default="", max_length=80)
+    new_password: str = Field(default="", max_length=200)
+
+
+@router.get("/login")
+def login_settings(store: Store):
+    """Whether the site asks for a login, and the username (never the password)."""
+    return store.login_config()
+
+
+@router.put("/login")
+def update_login(body: LoginUpdate, store: Store):
+    """Turn the login on or off, or change its username and password. Needs the admin password."""
+    _verify(store, body.admin_password, body.new_admin_password)
+    if body.new_admin_password:
+        _set_password(store, body.new_admin_password)
+    try:
+        store.set_login(body.enabled, body.username, body.new_password)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return store.login_config()

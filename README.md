@@ -160,9 +160,11 @@ It installs Docker and fail2ban (for SSH), starts Postgres, the API, the web app
 certificate); set `SITE_HOST` in `deploy/.env` to use your own domain. Ports 80 and 443 must be open.
 The API and web containers run as non-root users. Run the same command again to update.
 
-**Sign-in.** With `SITE_LOGIN=true` (set for both `api` and `web` in `compose.server.yml`) every page
-redirects to `/login` and every API call needs the session cookie. The password is `ADMIN_PASSWORD`
-(the installer sets it to `SITE_PASSWORD`). The cookie is HttpOnly, SameSite=Lax, Secure over HTTPS,
-signed with a per-server secret tied to the password, so changing the password signs everyone out.
-Behind another proxy (Traefik, Coolify) no Caddy `basic_auth` is needed: set `SITE_LOGIN=true` on
-both containers and pass `X-Forwarded-Proto` through.
+**Sign-in.** Off by default: anyone with the address can use the site and start collections,
+which spend Firecrawl credits. Switch it on under Short stays → Settings → 网站登录, where the
+username and password can also be changed (default `admin` / `123456`; saving needs the admin
+password, which the installer sets to `SITE_PASSWORD`). When on, every page redirects to `/login`
+and every API call needs the session cookie: HttpOnly, SameSite=Lax, Secure over HTTPS, signed with a
+per-server secret tied to the login, so changing the username or password signs everyone out.
+Forgot the password? Delete the `login` entry in `data/secrets.json` in the API container to get back
+to login off with admin / 123456.
