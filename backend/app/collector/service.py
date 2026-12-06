@@ -20,12 +20,16 @@ class CollectorNotConfigured(RuntimeError):
 
 def firecrawl_fetcher(api_key: str, timeout: float = 45.0) -> Fetcher:
     """Fetch a page's markdown through the Firecrawl scrape API."""
-    if not api_key:
+    from app.core.config import settings
+
+    endpoint = settings.firecrawl_scrape_url or FIRECRAWL_URL
+    if not api_key and endpoint == FIRECRAWL_URL:  # a self-hosted Firecrawl may run without a key
         raise CollectorNotConfigured("FIRECRAWL_API_KEY is not set")
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     async def fetch(url: str) -> str:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            r = await client.post(FIRECRAWL_URL, headers={"Authorization": f"Bearer {api_key}"},
+            r = await client.post(endpoint, headers=headers,
                                   json={"url": url, "formats": ["markdown"], "onlyMainContent": True})
             r.raise_for_status()
             data = r.json().get("data") or {}

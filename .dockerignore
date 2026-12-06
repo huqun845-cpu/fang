@@ -9,3 +9,6 @@ __pycache__
 *.db
 dist
 build
+frontend
+data
+backend/data

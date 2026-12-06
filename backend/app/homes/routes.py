@@ -1,0 +1,189 @@
+"""HTTP API: rent/buy listings from the database, sweeps, watches, alerts and instant answers."""
+import asyncio
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.collector.service import CollectorNotConfigured, Fetcher, firecrawl_fetcher
+from app.collector.sites import CITIES
+from app.core.config import settings
+from app.core.secrets import firecrawl_key
+from app.db import SessionLocal, get_db
+from app.homes import ask as ask_mod
+from app.homes.models import HomeAlert, HomeListing, HomePrice, HomeSweep, HomeWatch
+from app.homes.sweep import run_sweep
+
+router = APIRouter(tags=["homes"])
+DB = Annotated[Session, Depends(get_db)]
+_running: set[asyncio.Task] = set()
+
+
+def sweep_config() -> dict:
+    split = lambda v: [x.strip() for x in v.split(",") if x.strip()]
+    return {"cities": [c for c in split(settings.homes_cities) if c in CITIES],
+            "deals": [d for d in split(settings.homes_deals) if d in ("rent", "buy")],
+            "full_hours": settings.homes_full_hours, "fresh_minutes": settings.homes_fresh_minutes,
+            "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches}
+
+
+def make_fetcher() -> Fetcher | None:
+    try:
+        return firecrawl_fetcher(firecrawl_key())
+    except CollectorNotConfigured:
+        return None
+
+
+def make_sender():
+    from app.stays.notify import configured_sender
+    return configured_sender()
+
+
+def latest_stays() -> list:
+    from app.stays.routes import get_jobs
+    jobs = get_jobs()
+    done = next((j for j in jobs.list(10) if j.status == "done"), None)
+    return jobs.stays(done.id) if done else []
+
+
+@router.get("/ask")
+def ask(db: DB, q: str = Query(..., min_length=1, max_length=300),
+        limit: int = Query(20, ge=1, le=100)):
+    """One Chinese sentence in, an answer from our own database out."""
+    stays = latest_stays() if ask_mod.parse(q).deal == "stay" else None
+    return ask_mod.answer(db, q, stays, limit)
+
+
+@router.get("/homes/listings")
+def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pattern="^(rent|buy)$"),
+             bedrooms: int | None = None, min_price: int | None = None, max_price: int | None = None,
+             sort: str = Query("price", pattern="^(price|deal|newest|cuts)$"),
+             limit: int = Query(50, ge=1, le=200)):
+    p = ask_mod.parse(q) if q else ask_mod.Parsed()
+    if not (q and p.city_given):
+        p.city = city
+    if not q:
+        p.deal, p.sort = deal, sort
+    p.bedrooms = bedrooms or p.bedrooms
+    p.min_price, p.max_price = min_price or p.min_price, max_price or p.max_price
+    items, total = ask_mod.search_homes(db, p, limit)
+    return {"total": total, "items": items, "understood": p.describe()}
+
+
+@router.get("/homes/history")
+def history(db: DB, url: str):
+    from app.homes.sweep import canonical
+    rows = db.scalars(select(HomePrice).where(HomePrice.key == canonical(url))
+                      .order_by(HomePrice.observed_at)).all()
+    return [{"price": r.price, "at": r.observed_at} for r in rows]
+
+
+@router.get("/homes/stats")
+def stats(db: DB):
+    rows = db.execute(select(HomeListing.city, HomeListing.deal, HomeListing.source, func.count())
+                      .where(HomeListing.active.is_(True))
+                      .group_by(HomeListing.city, HomeListing.deal, HomeListing.source)).all()
+    last = db.scalars(select(HomeSweep).order_by(HomeSweep.id.desc()).limit(1)).first()
+    return {"active": [{"city": c, "deal": d, "source": s, "count": n} for c, d, s, n in rows],
+            "last_sweep": _sweep(last) if last else None, "config": sweep_config(),
+            "configured": make_fetcher() is not None}
+
+
+def _sweep(s: HomeSweep) -> dict:
+    return {"id": s.id, "kind": s.kind, "started_at": s.started_at, "finished_at": s.finished_at,
+            "fetches": s.fetches, "read": s.read, "new": s.new, "price_drops": s.changed,
+            "sources": s.sources, "error": s.error}
+
+
+@router.get("/homes/sweeps")
+def sweeps(db: DB, limit: int = Query(20, ge=1, le=100)):
+    return [_sweep(s) for s in db.scalars(select(HomeSweep).order_by(HomeSweep.id.desc()).limit(limit))]
+
+
+class SweepRequest(BaseModel):
+    kind: str = Field("full", pattern="^(full|fresh)$")
+    cities: list[str] | None = None
+    deals: list[str] | None = None
+    max_fetches: int | None = Field(None, ge=1, le=5000)
+
+
+@router.post("/homes/sweeps", status_code=status.HTTP_202_ACCEPTED)
+async def start_sweep(body: SweepRequest):
+    fetch = make_fetcher()
+    if fetch is None:
+        raise HTTPException(503, "Rent/buy collection is not configured: add a Firecrawl key on the settings page")
+    c = sweep_config()
+    cities = [x for x in (body.cities or c["cities"]) if x in CITIES]
+    deals = [x for x in (body.deals or c["deals"]) if x in ("rent", "buy")]
+    task = asyncio.create_task(run_sweep(SessionLocal, fetch, kind=body.kind, cities=cities,
+                                         deals=deals, max_pages=c["max_pages"],
+                                         max_fetches=body.max_fetches or c["max_fetches"],
+                                         send=make_sender()))
+    _running.add(task)
+    task.add_done_callback(_running.discard)
+    return {"started": True, "kind": body.kind, "cities": cities, "deals": deals}
+
+
+class WatchCreate(BaseModel):
+    name: str = Field("", max_length=120)
+    q: str = Field("", max_length=300, description="Optional Chinese sentence; fills the fields below")
+    city: str = "kl"
+    deal: str = Field("rent", pattern="^(rent|buy)$")
+    bedrooms: int | None = Field(None, ge=0, le=10)
+    min_price: int | None = Field(None, ge=0)
+    max_price: int | None = Field(None, ge=0)
+    keyword: str = Field("", max_length=120)
+    notify_new: bool = True
+    notify_drop: bool = True
+    drop_pct: float = Field(3, ge=0, le=90)
+
+
+def _watch(w: HomeWatch) -> dict:
+    return {k: getattr(w, k) for k in ("id", "name", "city", "deal", "bedrooms", "min_price",
+                                       "max_price", "keyword", "notify_new", "notify_drop",
+                                       "drop_pct", "active", "created_at")}
+
+
+@router.get("/homes/watches")
+def list_watches(db: DB):
+    return [_watch(w) for w in db.scalars(select(HomeWatch).order_by(HomeWatch.id.desc()))]
+
+
+@router.post("/homes/watches", status_code=status.HTTP_201_CREATED)
+def add_watch(body: WatchCreate, db: DB):
+    data = body.model_dump(exclude={"q"})
+    if body.q:
+        p = ask_mod.parse(body.q)
+        if p.deal == "stay":
+            raise HTTPException(400, "日租提醒请在日租页设置")
+        data.update(city=p.city, deal=p.deal, bedrooms=p.bedrooms, min_price=p.min_price,
+                    max_price=p.max_price, keyword=",".join(p.keywords))
+        data["name"] = data["name"] or body.q[:120]
+    if data["city"] not in CITIES:
+        raise HTTPException(400, "unknown city")
+    w = HomeWatch(**data)
+    db.add(w)
+    db.commit()
+    return _watch(w)
+
+
+@router.delete("/homes/watches/{watch_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_watch(watch_id: int, db: DB):
+    w = db.get(HomeWatch, watch_id)
+    if not w:
+        raise HTTPException(404, "watch not found")
+    db.delete(w)
+    db.commit()
+
+
+@router.get("/homes/alerts")
+def alerts(db: DB, limit: int = Query(50, ge=1, le=200)):
+    rows = db.execute(select(HomeAlert, HomeListing).outerjoin(HomeListing, HomeListing.key == HomeAlert.key)
+                      .order_by(HomeAlert.id.desc()).limit(limit)).all()
+    return [{"id": a.id, "watch_id": a.watch_id, "kind": a.kind, "old_price": a.old_price,
+             "new_price": a.new_price, "note": a.note, "sent": a.sent, "created_at": a.created_at,
+             "name": r.name if r else None, "url": r.url if r else None,
+             "source": r.source if r else None, "bedrooms": r.bedrooms if r else None}
+            for a, r in rows]

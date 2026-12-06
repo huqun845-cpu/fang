@@ -1,0 +1,263 @@
+"""Background sweeps of the rent and buy portals into the database.
+
+A full sweep cuts each city and deal into price bands so every slice stays under the sites'
+result caps, then reads every page until a page comes back empty. A fresh sweep reads only
+the first page of each site, often, so new listings land within the hour. Every listing's
+price changes are kept, so the database knows how long a unit has been listed and how often
+its price was cut.
+"""
+import asyncio
+import logging
+import re
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit, urlunsplit
+
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.collector.parser import ParsedListing, parse_listings
+from app.collector.service import FETCH_ERRORS, Fetcher, _fetch_with_retry, keep
+from app.collector.sites import CITIES, SearchCriteria, SiteQuery, build_queries
+from app.homes.models import HomeAlert, HomeListing, HomePrice, HomeSweep
+
+log = logging.getLogger(__name__)
+Sender = Callable[[str], Awaitable[str]]
+SessionFactory = Callable[[], Session]
+
+PRICE_BANDS = {
+    "rent": [(0, 1500), (1500, 2500), (2500, 4000), (4000, 0)],
+    "buy": [(0, 400_000), (400_000, 700_000), (700_000, 1_200_000), (1_200_000, 0)],
+}
+GONE_AFTER = timedelta(days=3)
+
+
+def utc(dt: datetime | None) -> datetime | None:
+    """SQLite gives back naive datetimes; they were written in UTC."""
+    return dt.replace(tzinfo=UTC) if dt and dt.tzinfo is None else dt
+
+
+def canonical(url: str) -> str:
+    p = urlsplit(url.strip())
+    return urlunsplit((p.scheme or "https", p.netloc.lower(), p.path.rstrip("/"), "", ""))
+
+
+def first_int(value: str) -> int | None:
+    m = re.match(r"\d+", value or "")
+    return int(m.group()) if m else None
+
+
+def group_key(city: str, deal: str, name: str, beds: int | None, size: float | None) -> str:
+    """Same building, same bedrooms, similar size: most likely the same unit on another site."""
+    base = re.sub(r"[^a-z0-9]+", "", name.lower().split(",")[0])[:60]
+    if not base:
+        return ""
+    return f"{city}|{deal}|{base}|{beds or 0}|{round(size / 50) if size else 0}"
+
+
+def chains(city: str, deal: str, kind: str, max_pages: int) -> list[tuple[str, list[str]]]:
+    """Each chain is one site query and its page urls, read in order until a page is empty."""
+    out: dict[str, tuple[str, list[str]]] = {}
+    bands = [(0, 0)] if kind == "fresh" else PRICE_BANDS[deal]
+    for lo, hi in bands:
+        c = SearchCriteria(city=city, deal=deal, min_price=lo, max_price=hi)
+        first: list[SiteQuery] = [q for q in build_queries(c, 1) if q.scraped]
+        for q in first:
+            pages = [q.url]
+            if q.paginated and kind == "full":
+                for n in range(2, max_pages + 1):
+                    nxt = next((x.url for x in build_queries(c, n) if x.site == q.site), None)
+                    if nxt:
+                        pages.append(nxt)
+            out.setdefault(q.url, (q.site, pages))  # unfiltered sites give the same url per band
+    return list(out.values())
+
+
+class Budget:
+    def __init__(self, max_fetches: int):
+        self.left = max_fetches
+        self.used = 0
+
+    def take(self) -> bool:
+        if self.left <= 0:
+            return False
+        self.left -= 1
+        self.used += 1
+        return True
+
+
+async def read_chain(site: str, pages: list[str], fetch: Fetcher, budget: Budget,
+                     sem: asyncio.Semaphore) -> tuple[str, list[ParsedListing], int]:
+    found: list[ParsedListing] = []
+    errors = 0
+    for url in pages:
+        if not budget.take():
+            break
+        try:
+            async with sem:
+                md = await _fetch_with_retry(fetch, url)
+        except (*FETCH_ERRORS, LookupError) as exc:
+            log.info("homes: %s failed on %s: %s", site, url, type(exc).__name__)
+            errors += 1
+            break
+        parsed = parse_listings(md, site)
+        if not parsed:
+            break
+        found += parsed
+    return site, found, errors
+
+
+def upsert(db: Session, items: list[tuple[ParsedListing, str, str]], now: datetime
+           ) -> tuple[list[str], list[tuple[str, int, int]]]:
+    """Save listings; return the keys that are new and the (key, old, new) price drops."""
+    new: list[str] = []
+    drops: list[tuple[str, int, int]] = []
+    seen: set[str] = set()
+    for item, city, deal in items:
+        key = canonical(item.url)
+        if key in seen:
+            continue
+        seen.add(key)
+        beds, baths = first_int(item.bedrooms), first_int(item.bathrooms)
+        psf = round(item.price / item.size_sqft, 2) if item.size_sqft else None
+        rec = db.get(HomeListing, key)
+        if rec is None:
+            rec = HomeListing(key=key, source=item.source, city=city, deal=deal, url=item.url,
+                              price=item.price, first_price=item.price, lowest_price=item.price,
+                              price_cuts=0, first_seen=now)
+            db.add(rec)
+            db.add(HomePrice(key=key, price=item.price, observed_at=now))
+            new.append(key)
+        elif rec.price != item.price:
+            if item.price < rec.price:
+                drops.append((key, rec.price, item.price))
+                rec.price_cuts = (rec.price_cuts or 0) + 1
+            rec.lowest_price = min(rec.lowest_price, item.price)
+            rec.price = item.price
+            db.add(HomePrice(key=key, price=item.price, observed_at=now))
+        rec.name, rec.title, rec.area = item.name[:300], item.title[:300], item.area[:300]
+        rec.bedrooms, rec.bathrooms = beds, baths
+        rec.size_sqft, rec.psf, rec.features = item.size_sqft, psf, item.features
+        rec.group_key = group_key(city, deal, item.name, beds, item.size_sqft)
+        rec.last_seen, rec.active = now, True
+    db.flush()
+    return new, drops
+
+
+def health_alerts(db: Session, sweep: HomeSweep) -> list[HomeAlert]:
+    """A site that gave listings last time and none now has most likely changed its pages."""
+    prev = db.scalars(select(HomeSweep).where(HomeSweep.kind == sweep.kind, HomeSweep.id != sweep.id,
+                                              HomeSweep.finished_at.is_not(None))
+                      .order_by(HomeSweep.id.desc()).limit(1)).first()
+    if not prev:
+        return []
+    out = []
+    for site, before in (prev.sources or {}).items():
+        now_read = (sweep.sources or {}).get(site, {}).get("read", 0)
+        if before.get("read", 0) > 0 and now_read == 0:
+            out.append(HomeAlert(sweep_id=sweep.id, kind="health", key=site,
+                                 note=f"{site} 上次采到 {before['read']} 条，这次 0 条"))
+    return out
+
+
+async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: str = "full",
+                    cities: list[str], deals: list[str], max_pages: int = 3,
+                    max_fetches: int = 300, concurrency: int = 5,
+                    send: Sender | None = None) -> dict:
+    from app.homes.alerts import evaluate_watches, send_alerts
+
+    with session_factory() as db:
+        sweep = HomeSweep(kind=kind, started_at=datetime.now(UTC), sources={})
+        db.add(sweep)
+        db.commit()
+        sweep_id = sweep.id
+
+    budget, sem = Budget(max_fetches), asyncio.Semaphore(concurrency)
+    tasks, labels = [], []
+    for city in cities:
+        for deal in deals:
+            base = SearchCriteria(city=city, deal=deal)
+            for site, pages in chains(city, deal, kind, max_pages):
+                tasks.append(read_chain(site, pages, fetch, budget, sem))
+                labels.append((city, deal, base))
+    results = await asyncio.gather(*tasks)
+
+    sources: dict[str, dict[str, int]] = {}
+    items: list[tuple[ParsedListing, str, str]] = []
+    for (city, deal, base), (site, found, errors) in zip(labels, results, strict=True):
+        s = sources.setdefault(site, {"read": 0, "kept": 0, "errors": 0})
+        s["read"] += len(found)
+        s["errors"] += errors
+        kept = [x for x in found if keep(x, base)]
+        s["kept"] += len(kept)
+        items += [(x, city, deal) for x in kept]
+
+    now = datetime.now(UTC)
+    with session_factory() as db:
+        new, drops = upsert(db, items, now)
+        if kind == "full":
+            for city in cities:
+                for deal in deals:
+                    db.execute(update(HomeListing).where(
+                        HomeListing.city == city, HomeListing.deal == deal,
+                        HomeListing.last_seen < now - GONE_AFTER).values(active=False))
+        sweep = db.get(HomeSweep, sweep_id)
+        sweep.finished_at, sweep.fetches, sweep.sources = now, budget.used, sources
+        sweep.read, sweep.new, sweep.changed = len(items), len(new), len(drops)
+        if budget.left <= 0:
+            sweep.error = f"fetch budget of {max_fetches} used up"
+        alerts = health_alerts(db, sweep) + evaluate_watches(db, sweep_id, new, drops)
+        db.add_all(alerts)
+        db.commit()
+        if send and alerts:
+            await send_alerts(db, alerts, send)
+            db.commit()
+        summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "read": len(items),
+                   "new": len(new), "price_drops": len(drops), "alerts": len(alerts),
+                   "sources": sources, "error": sweep.error}
+    log.info("homes sweep %s", summary)
+    return summary
+
+
+def last_start(db: Session, kind: str) -> datetime | None:
+    return utc(db.scalars(select(HomeSweep.started_at).where(HomeSweep.kind == kind)
+                          .order_by(HomeSweep.id.desc()).limit(1)).first())
+
+
+def due_kinds(db: Session, full_hours: float, fresh_minutes: float, now: datetime | None = None
+              ) -> list[str]:
+    now = now or datetime.now(UTC)
+    out = []
+    full = last_start(db, "full")
+    if full_hours > 0 and (full is None or now - full >= timedelta(hours=full_hours)):
+        out.append("full")
+    fresh = last_start(db, "fresh")
+    if not out and fresh_minutes > 0 and full is not None and (
+            fresh is None or now - fresh >= timedelta(minutes=fresh_minutes)):
+        out.append("fresh")  # the first sweep is always a full one
+    return out
+
+
+async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[[], Fetcher | None],
+                     sender_factory: Callable[[], Sender | None], cfg: Callable[[], dict],
+                     tick: float = 60) -> None:
+    while True:
+        try:
+            fetch = fetcher_factory()
+            c = cfg()
+            if fetch:
+                with session_factory() as db:
+                    kinds = due_kinds(db, c["full_hours"], c["fresh_minutes"])
+                for kind in kinds:
+                    await run_sweep(session_factory, fetch, kind=kind, cities=c["cities"],
+                                    deals=c["deals"], max_pages=c["max_pages"],
+                                    max_fetches=c["max_fetches"], send=sender_factory())
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("homes sweep failed")
+        await asyncio.sleep(tick)
+
+
+def known_cities() -> list[str]:
+    return list(CITIES)

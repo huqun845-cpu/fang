@@ -174,4 +174,5 @@ class BackgroundTask(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, onupdate=now_utc, nullable=False)
 
 
+from app.homes import models as home_models  # noqa: F401  (registers the rent/buy tables)
 from app.stays import tracking_models  # noqa: F401  (registers the stay tracking tables)

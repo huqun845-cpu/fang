@@ -12,6 +12,15 @@ class Settings(BaseSettings):
     stays_scheduler: bool = True
     secrets_file: str = "./data/secrets.json"
     admin_password: str = ""
+    # Page reads for rent/buy. Point this at a self-hosted Firecrawl to read pages without credits.
+    firecrawl_scrape_url: str = "https://api.firecrawl.dev/v2/scrape"
+    homes_scheduler: bool = True
+    homes_cities: str = "kl,sel"
+    homes_deals: str = "rent,buy"
+    homes_full_hours: float = 24
+    homes_fresh_minutes: float = 60
+    homes_max_pages: int = 3
+    homes_max_fetches: int = 300
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
     @property

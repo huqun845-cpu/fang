@@ -118,3 +118,31 @@ API_BASE_URL=http://localhost:8000 npm run dev
 Checks: `npm run typecheck`, `npm test`, `npm run build`.
 
 See [B01 acceptance criteria](docs/B01_ACCEPTANCE.md) and [architecture decisions](docs/ARCHITECTURE.md).
+
+## Rent and buy: background collection and instant answers
+
+The API sweeps the rent and buy portals on its own and keeps every listing in the database:
+
+- **Full sweep** every `HOMES_FULL_HOURS` (24): each city and deal is cut into price bands so no
+  search hits a site's result cap, and every page is read until one comes back empty
+  (`HOMES_MAX_PAGES`, default 3; `HOMES_MAX_FETCHES` caps the page reads, default 300).
+- **Fresh sweep** every `HOMES_FRESH_MINUTES` (60): only the first page of each site, so new
+  listings arrive within the hour.
+- Each price change is stored, so a listing knows its first price, its price cuts and how long it
+  has been listed. The same unit on several sites is grouped and shown once, at its lowest price.
+- A site that gave listings last time and none now raises a Telegram alert.
+- Cities and deals: `HOMES_CITIES=kl,sel`, `HOMES_DEALS=rent,buy`. `HOMES_SCHEDULER=false` turns it off.
+- `FIRECRAWL_SCRAPE_URL` can point at a self-hosted Firecrawl to read pages without credits.
+
+`GET /api/v1/ask?q=吉隆坡两房2500以内近地铁` answers one Chinese sentence from the database in a few
+milliseconds (rent, buy, or short stays from the latest stay run). `POST /api/v1/homes/watches`
+with `{"q": "槟城买三房80万以内"}` sends new listings and price cuts to Telegram.
+
+## Deploy on one Ubuntu server
+
+As root on a fresh Ubuntu 22.04/24.04 server:
+
+    curl -fsSL https://raw.githubusercontent.com/huqun845-cpu/fang/feat/listing-collector-frontend/deploy/install.sh | bash
+
+It installs Docker, starts Postgres, the API, the web app and Caddy on port 80 behind a site
+password, and prints the address and password. Run the same command again to update.

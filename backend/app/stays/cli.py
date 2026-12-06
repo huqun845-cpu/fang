@@ -8,7 +8,7 @@ Writes stays.json, stays.xlsx and stays.html (photo gallery) into --out.
 import argparse
 import asyncio
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from app.core.secrets import firecrawl_key
@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=Path("out"))
     a = ap.parse_args(argv)
 
-    check_in = a.check_in or date.today() + timedelta(days=a.days_ahead or 0)
+    check_in = a.check_in or (datetime.now(UTC) + timedelta(hours=8)).date() + timedelta(days=a.days_ahead or 0)
     outs = a.check_out + [check_in + timedelta(days=n) for n in a.nights]
     q = StayQuery(check_in=check_in, check_outs=outs, bedrooms=a.bedrooms, platforms=a.platforms,
                   max_calls=a.max_calls, agoda_max_pages=a.agoda_max_pages)

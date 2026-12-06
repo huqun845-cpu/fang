@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 settings.stays_scheduler = False
+settings.homes_scheduler = False
 engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
 TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
@@ -25,4 +26,12 @@ def client():
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture()
+def session_factory():
+    """The session maker behind the test database, for code that opens its own sessions."""
+    Base.metadata.create_all(bind=engine)
+    yield TestingSession
     Base.metadata.drop_all(bind=engine)
