@@ -1,4 +1,4 @@
-# One server, everything behind Caddy on port 80 with a site password.
+# One server, everything behind Caddy with HTTPS and a site password.
 # Started by deploy/install.sh; settings come from deploy/.env, which the installer writes.
 services:
   db:
@@ -33,7 +33,7 @@ services:
   caddy:
     image: caddy:2
     restart: unless-stopped
-    ports: ["80:80"]
+    ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_data:/data

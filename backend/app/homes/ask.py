@@ -204,7 +204,7 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
         like = f"%{k}%"
         s = s.where(or_(HomeListing.name.ilike(like), HomeListing.area.ilike(like),
                         HomeListing.title.ilike(like), HomeListing.station.ilike(like)))
-    rows = db.scalars(s.limit(2000)).all()
+    rows = db.scalars(s.order_by(HomeListing.price).limit(3000)).all()  # cheapest first if capped
     if p.near_rail:  # measured distance where we know it, the listing's own words otherwise
         rows = [r for r in rows if (r.station_m is not None and r.station_m <= NEAR_RAIL_M)
                 or (r.station_m is None and "near rail" in (r.features or []))]

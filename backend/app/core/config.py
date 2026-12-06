@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     # Page reads for rent/buy. Point this at a self-hosted Firecrawl to read pages without credits.
     firecrawl_scrape_url: str = "https://api.firecrawl.dev/v2/scrape"
     homes_scheduler: bool = True
+    min_credits: int = 3000  # automatic collection pauses below this many Firecrawl credits
     homes_cities: str = "kl,sel"
     homes_deals: str = "rent,buy"
     homes_full_hours: float = 24

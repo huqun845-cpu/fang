@@ -34,3 +34,11 @@ jobs:
       - run: npm run build
         env:
           NEXT_TELEMETRY_DISABLED: "1"
+  images:
+    # The server install builds these two images; make sure every push still builds them.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t fang-api .
+      - run: docker build -t fang-web frontend
+      - run: bash -n deploy/install.sh

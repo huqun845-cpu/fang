@@ -117,8 +117,11 @@ async def scheduler_loop(store: ScheduleStore, jobs: JobStore, call_factory, eve
     """Check once a minute for schedules that are due. call_factory returns a Caller or None."""
     while True:
         try:
+            from app.core.credits import credits_ok
+
             call = call_factory()
-            if call is not None:
+            if call is not None and any(x.due(datetime.now(UTC)) for x in store.items.values()) \
+                    and await credits_ok():
                 for job_id in store.run_due(jobs, call):
                     log.info("scheduled stay collection started: %s", job_id)
         except Exception:  # keep the loop alive whatever one run does

@@ -37,6 +37,8 @@ PRICE_BANDS = {
     "buy": [(0, 400_000), (400_000, 700_000), (700_000, 1_200_000), (1_200_000, 0)],
 }
 GONE_AFTER = timedelta(days=3)
+MAX_KEY = 600  # HomeListing.key length
+_sweep_lock = asyncio.Lock()  # a manual sweep and a scheduled one must not write the same rows at once
 
 
 def utc(dt: datetime | None) -> datetime | None:
@@ -133,7 +135,7 @@ def upsert(db: Session, items: list[tuple[ParsedListing, str, str]], now: dateti
     seen: set[str] = set()
     for item, city, deal in items:
         key = canonical(item.url)
-        if key in seen:
+        if key in seen or len(key) > MAX_KEY:
             continue
         seen.add(key)
         beds, baths = first_int(item.bedrooms), first_int(item.bathrooms)
@@ -187,6 +189,17 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
                     send: Sender | None = None, fetch_html: Fetcher | None = None,
                     max_details: int = 0, extract: Extractor | None = None,
                     max_ai_pages: int = 0) -> dict:
+    async with _sweep_lock:
+        return await _run_sweep(session_factory, fetch, kind=kind, cities=cities, deals=deals,
+                                max_pages=max_pages, max_fetches=max_fetches, concurrency=concurrency,
+                                send=send, fetch_html=fetch_html, max_details=max_details,
+                                extract=extract, max_ai_pages=max_ai_pages)
+
+
+async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: str,
+                     cities: list[str], deals: list[str], max_pages: int, max_fetches: int,
+                     concurrency: int, send: Sender | None, fetch_html: Fetcher | None,
+                     max_details: int, extract: Extractor | None, max_ai_pages: int) -> dict:
     from app.homes.alerts import evaluate_watches, send_alerts
 
     with session_factory() as db:
@@ -353,8 +366,12 @@ async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[
             fetch = fetcher_factory()
             c = cfg()
             if fetch:
+                from app.core.credits import credits_ok
+
                 with session_factory() as db:
                     kinds = due_kinds(db, c["full_hours"], c["fresh_minutes"])
+                if kinds and not await credits_ok():
+                    kinds = []
                 for kind in kinds:
                     await run_sweep(session_factory, fetch, kind=kind, cities=c["cities"],
                                     deals=c["deals"], max_pages=c["max_pages"],
