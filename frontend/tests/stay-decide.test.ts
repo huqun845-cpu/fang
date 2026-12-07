@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
+import {stayTags, staysCsv, staysShareText, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
 import type {Stay} from '@/lib/stays/types';
 
 const stay = (o: Partial<Stay>): Stay => ({platform: 'booking', listing_id: '1', name: 'Unit', url: 'https://x', lat: 3.1, lon: 101.7,
@@ -35,5 +35,15 @@ describe('stay decision helpers', () => {
     expect(csv.startsWith('﻿房源,')).toBe(true);
     expect(csv).toContain('"安静, 采光好"');
     expect(csv).toContain('630');
+  });
+  it('writes a share summary without rejected stays', () => {
+    const text = staysShareText([
+      {id: 'a', stay: stay({}), price: price(200), note: '安静'},
+      {id: 'b', stay: stay({}), price: price(90), status: 'out'},
+    ], () => '双子塔 2 房');
+    expect(text).toContain('候选 1 套');
+    expect(text).toContain('每晚 RM200');
+    expect(text).toContain('笔记：安静');
+    expect(text).not.toContain('RM90');
   });
 });

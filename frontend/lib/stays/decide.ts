@@ -1,7 +1,8 @@
 /** Helpers for deciding between short stays: highlight and risk tags, total cost, verdict and CSV. */
 import {platformLabel, type Stay, type StayPrice} from './types';
 
-export const STAY_QUICK_NOTES = ['与照片不符', '噪音大', '采光好', '安静', '离地铁真的近', '入住方便', '房东回复快', '价格还能谈', '有霉味', '设施旧'];
+export const ASKED_NOTE = '已问房东';
+export const STAY_QUICK_NOTES = [ASKED_NOTE, '房东已回复', '与照片不符', '噪音大', '采光好', '安静', '离地铁真的近', '入住方便', '房东回复快', '价格还能谈', '有霉味', '设施旧'];
 
 export const STAY_SCAM_TIPS = [
   '只在平台内付款，不要转账给房东私人账户，也不要接受“平台外更便宜”的提议。',
@@ -82,4 +83,19 @@ export function downloadText(name: string, text: string, type = 'text/csv;charse
   const a = document.createElement('a');
   a.href = url; a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A plain-text summary to paste into WeChat or WhatsApp for the people travelling together. */
+export function staysShareText(items: DecideItem[], title: (s: Stay) => string): string {
+  const live = items.filter(i => i.status !== 'out' && !i.gone);
+  const v = stayVerdict(live);
+  const lines = live.map((i, k) => {
+    const p = i.price;
+    const bits = [p ? `每晚 RM${Math.round(p.per_night)}，${p.nights} 晚共 RM${Math.round(p.total)}` : '',
+      i.stay.station ? `走到 ${i.stay.station} 站约 ${i.stay.walk_min} 分钟` : '离地铁较远',
+      i.stay.rating ? `评分 ${i.stay.rating.toFixed(1)}` : '暂无评分', i.stay.free_cancellation ? '可免费取消' : ''].filter(Boolean);
+    return `${k + 1}. ${title(i.stay)}（${platformLabel(i.stay.platform)}）\n   ${bits.join('，')}${i.note ? `\n   笔记：${i.note}` : ''}\n   ${p?.url || i.stay.url}`;
+  });
+  const head = `吉隆坡日租候选 ${live.length} 套${v ? `，综合推荐第 ${live.indexOf(v.best) + 1} 套` : ''}：`;
+  return [head, ...lines, '价格不含旅游税（外国游客每晚约 RM10），以平台页面为准。'].join('\n');
 }

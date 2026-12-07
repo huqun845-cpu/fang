@@ -3,12 +3,12 @@ import {useEffect, useMemo, useState} from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, List, Map as MapIcon, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
+import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, ClipboardCopy, Download, Heart, LineChart, List, Map as MapIcon, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
 import {SmartBar} from './smart-bar';
 import {contactUrl, favId, stayAsItem, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
-import {DEFAULT_STAY_ASKS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
-import {STAY_QUICK_NOTES, downloadText, stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
+import {DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
+import {ASKED_NOTE, STAY_QUICK_NOTES, downloadText, staysShareText, stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
 import {apiFetch} from '@/lib/api/client';
 import {tagLabel} from '@/lib/i18n';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
@@ -303,6 +303,8 @@ function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: 
   const [compare, setCompare] = useState(false);
   const [showOut, setShowOut] = useState(false);
   const [editing, setEditing] = useState('');
+  const [askAll, setAskAll] = useState(false);
+  const [shared, setShared] = useState('');
   const priceOf = (f: StayFav) => f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0];
   const night = (f: StayFav) => f.last_per_night ?? priceOf(f)?.per_night ?? null;
   const active = favs.filter(f => f.status !== 'out');
@@ -361,9 +363,19 @@ function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: 
       {v.risks.length > 0 && <small className="stays-hint">要先确认：{v.risks.slice(0, 4).map(r => `${nameOf(r.id).slice(0, 12)}（${r.text}）`).join('；')}</small>}
     </div>}
     {active.length > 1 && <button type="button" className="btn btn-ghost st-route" onClick={() => setCompare(!compare)}>{compare ? '收起对比' : `对比这 ${active.length} 套`}</button>}
+    {active.length > 0 && <button type="button" className="btn btn-ghost st-route" onClick={() => setAskAll(true)}><MessageCircle size={13}/> 一次准备好问所有房东</button>}
+    {active.length > 0 && <button type="button" className="btn btn-ghost st-route" onClick={async () => {
+      const text = staysShareText(items, s => zh[s.name] || stayTitleZh(s));
+      setShared(await navigator.clipboard.writeText(text).then(() => '已复制，可以直接粘贴到微信或 WhatsApp 群。', () => text));
+    }}><ClipboardCopy size={13}/> 复制摘要发给同行的人</button>}
+    {shared && <p className={shared.startsWith('已复制') ? 'settings-ok' : 'stays-hint st-share-text'}>{shared.startsWith('已复制') ? shared : <>浏览器不让自动复制，请手动复制：<textarea readOnly rows={6} value={shared}/></>}</p>}
     {favs.length > 0 && <button type="button" className="btn btn-ghost st-route" onClick={csv}><Download size={13}/> 导出对比表（CSV）</button>}
     {located.length > 0 && <a className="btn btn-ghost st-route" href={route} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图串起收藏的房源{located.length > 10 ? '（前 10 套）' : ''}</a>}
     {!favs.length && <small className="stays-hint">收藏后可以标“满意/淘汰”、打星、记笔记，对比价格，一次性导航过去；之后的采集如果降价或下架，会在“提醒”里告诉你（接了 Telegram 也会推送）。</small>}
+    {askAll && <AskAllModal favs={active} title={title} onClose={() => setAskAll(false)} onAsked={f => {
+      const notes = f.note ? f.note.split(/[，,、]\s*/).filter(Boolean) : [];
+      if (!notes.includes(ASKED_NOTE)) onUpdate(f.id, {note: [...notes, ASKED_NOTE].join('，')});
+    }}/>}
     {compare && <div className="vw-overlay" onClick={() => setCompare(false)}><div className="st-compare" onClick={e => e.stopPropagation()}>
       <div className="card-heading"><b>收藏对比</b><span><button type="button" className="btn btn-ghost" onClick={csv}><Download size={13}/> CSV</button> <button type="button" className="btn btn-ghost" onClick={() => setCompare(false)}>关闭</button></span></div>
       {v && <p className="st-verdict-line">综合推荐 <b>{nameOf(v.best.id)}</b>；最便宜 {nameOf(v.cheapest.id)}；离地铁最近 {nameOf(v.nearest.id)}。</p>}
@@ -392,6 +404,34 @@ function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: 
 }
 
 const FAV_STATUS: Record<string, string> = {todo: '待定', liked: '满意', out: '淘汰'};
+
+/** One set of questions for every saved stay: copy each message and open that platform, then it is marked as asked. */
+function AskAllModal({favs, title, onClose, onAsked}: {favs: StayFav[]; title: (f: StayFav) => string; onClose: () => void; onAsked: (f: StayFav) => void}) {
+  const [asks, setAsks] = useState([...DEFAULT_STAY_ASKS, 'video']);
+  const [guests, setGuests] = useState(2);
+  const [done, setDone] = useState<Record<string, string>>({});
+  const msg = (f: StayFav) => stayInquiry({name: f.stay.name, checkIn: f.checkIn, checkOut: f.checkOut, guests, station: f.stay.station, asks});
+  return <div className="vw-overlay" onClick={onClose}><div className="st-compare st-askall" onClick={e => e.stopPropagation()}>
+    <div className="card-heading"><b>一次准备好问所有房东</b><button type="button" className="btn btn-ghost" onClick={onClose}>关闭</button></div>
+    <p className="stays-hint">选好要问的问题，每套房会生成中英双语话术。点“复制并打开”会复制这套的话术并打开平台页面，你登录后粘贴发送；点过的会在收藏笔记里记上“{ASKED_NOTE}”。平台不允许第三方代发，所以需要你自己点发送。</p>
+    <div className="stays-form-row"><label className="stays-label" htmlFor="aag">人数</label>
+      <input id="aag" type="number" min={1} max={30} value={guests} onChange={e => setGuests(Math.max(1, +e.target.value || 1))} className="st-guests"/></div>
+    <div className="vw-questions">{STAY_QUESTIONS.map(q => <label key={q.id} className="deep-toggle"><input type="checkbox" checked={asks.includes(q.id)} onChange={() => setAsks(asks.includes(q.id) ? asks.filter(x => x !== q.id) : [...asks, q.id])}/> {q.zh.replace(' {station} 站', '最近的地铁站').replace('{station}', '地铁')}</label>)}</div>
+    <div className="st-askall-list">{favs.map(f => {
+      const asked = done[f.id] || (f.note ?? '').includes(ASKED_NOTE);
+      return <div key={f.id} className={`st-askall-item ${asked ? 'asked' : ''}`}>
+        <div><b>{title(f)}</b><small className="stays-hint">{platformLabel(f.stay.platform)} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{asked ? ' · 已问过' : ''}</small></div>
+        <button type="button" className="btn" onClick={async () => {
+          const copied = await contactHost(msg(f), contactUrl(f.stay, f.checkIn, f.checkOut));
+          setDone(d => ({...d, [f.id]: copied ? '已复制' : '请手动复制'}));
+          onAsked(f);
+        }}><MessageCircle size={13}/> {done[f.id] ? '再复制一次' : '复制并打开'}</button>
+        {done[f.id] === '请手动复制' && <textarea readOnly rows={5} value={msg(f)}/>}
+      </div>;
+    })}</div>
+    <small className="stays-hint">Airbnb 会直接打开发消息页；Booking 和 Agoda 预订前一般只能在房源页的问答里提问。</small>
+  </div></div>;
+}
 
 /** Fuller details through the official providers, within a budget the user sets. */
 function DetailCard({jobId, onDone}: {jobId: string; onDone: () => void}) {
