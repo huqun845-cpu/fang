@@ -106,6 +106,7 @@ def filter_stays(stays: list[Stay], *, bedrooms: list[int] | None = None,
                  min_rating: float | None = None, platforms: list[str] | None = None,
                  check_out: str | None = None, cheapest_only: bool = False,
                  free_cancellation: bool = False, no_prepayment: bool = False,
+                 max_total: float | None = None, near: tuple[float, float, float] | None = None,
                  sort: str = "price") -> list[Stay]:
     out = []
     for s in stays:
@@ -126,6 +127,12 @@ def filter_stays(stays: list[Stay], *, bedrooms: list[int] | None = None,
         if free_cancellation and not s.free_cancellation:
             continue
         if no_prepayment and not s.no_prepayment:
+            continue
+        if max_total is not None:
+            p = s.prices.get(check_out) if check_out else min(s.prices.values(), key=lambda x: x.total, default=None)
+            if p is None or p.total > max_total:
+                continue
+        if near is not None and distance_m(near[0], near[1], s.lat, s.lon) > near[2]:
             continue
         out.append(s)
     keys = {

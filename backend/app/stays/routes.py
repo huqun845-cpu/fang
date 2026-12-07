@@ -92,11 +92,17 @@ class StayFilters:
                  cheapest_only: bool = False,
                  free_cancellation: bool = False,
                  no_prepayment: bool = False,
+                 max_total: float | None = Query(None, ge=0),
+                 near_lat: float | None = Query(None, ge=-90, le=90),
+                 near_lon: float | None = Query(None, ge=-180, le=180),
+                 near_m: int | None = Query(None, ge=100, le=20000),
                  sort: Literal["best", "price", "price_desc", "distance", "rating", "value"] = "price"):
         self.kw = {"bedrooms": bedrooms, "max_station_m": max_station_m, "max_per_night": max_per_night,
                        "min_rating": min_rating, "platforms": platform, "check_out": check_out,
                        "cheapest_only": cheapest_only, "free_cancellation": free_cancellation,
-                       "no_prepayment": no_prepayment, "sort": sort}
+                       "no_prepayment": no_prepayment, "max_total": max_total,
+                       "near": (near_lat, near_lon, near_m) if near_lat is not None and near_lon is not None
+                       and near_m else None, "sort": sort}
 
     def apply(self, stays: list[Stay]) -> list[Stay]:
         return filter_stays(stays, **self.kw)
@@ -291,3 +297,28 @@ def job_details(job_id: str, jobs: Jobs):
     _job(jobs, job_id)
     saved = [StayModel.model_validate(f["stay"]) for f in favorites.load()]
     return details.get_for(jobs.stays(job_id) + saved)
+
+
+# ---- one sentence → conditions, and "帮我挑"
+
+class UnderstandBody(BaseModel):
+    q: str = Field(min_length=1, max_length=300)
+
+
+@router.post("/understand")
+async def understand_sentence(body: UnderstandBody):
+    """Search conditions from one Chinese sentence: AI with an Anthropic key, otherwise rules."""
+    from app.stays.understand import understand
+    return await understand(body.q)
+
+
+@router.get("/jobs/{job_id}/pick")
+async def pick_for_me(job_id: str, jobs: Jobs, filters: Filters):
+    """The three stays most worth booking among the filtered results, with reasons."""
+    from app.stays.understand import picks
+    _job(jobs, job_id)
+    items = filters.apply(jobs.stays(job_id))
+    out = await picks(items, filters.kw.get("check_out"))
+    by_key = {s.key: s for s in items}
+    out["picks"] = [{**p, "stay": by_key[p["key"]]} for p in out["picks"] if p["key"] in by_key]
+    return out

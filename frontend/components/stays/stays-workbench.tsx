@@ -4,6 +4,7 @@ import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
+import {SmartBar} from './smart-bar';
 import {contactUrl, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
 import {DEFAULT_STAY_ASKS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
 import {apiFetch} from '@/lib/api/client';
@@ -163,6 +164,11 @@ export function StaysWorkbench() {
 
     <div className="stays-columns">
       <section>
+        <SmartBar job={job} jobs={jobs.data ?? []} filters={filters} setF={setF} zh={titles.zh}
+          onDates={(ci, co) => { setCheckIn(ci); setCheckOut1(co); setCheckOut2(''); window.scrollTo({top: 0, behavior: 'smooth'}); }}
+          onSwitchJob={(id, co) => { setJobId(id); setFilters(f => ({...f, check_out: co})); setPage(0); }}
+          estimate={(ci, co) => estimateCalls({check_outs: [co], bedrooms, platforms, agoda_max_pages: 20})}
+          onOpen={st => job && setOpen({stay: st, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>
         {job ? <JobPanel job={job}/> : null}
         {job?.status === 'done' && <>
           <div className="results-toolbar stays-filters">
@@ -184,6 +190,8 @@ export function StaysWorkbench() {
             <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> 同楼只看最便宜</label>
             <button type="button" className={`chip ${filters.free_cancellation ? 'chip-on' : ''}`} onClick={() => setF({free_cancellation: !filters.free_cancellation})}>可免费取消</button>
             <button type="button" className={`chip ${filters.no_prepayment ? 'chip-on' : ''}`} onClick={() => setF({no_prepayment: !filters.no_prepayment})}>无需预付</button>
+            {filters.near && <button type="button" className="chip chip-on" title="点一下取消" onClick={() => setF({near: null})}>{filters.near.name} 附近 ×</button>}
+            {filters.max_total && <button type="button" className="chip chip-on" title="点一下取消" onClick={() => setF({max_total: ''})}>总价 ≤ RM{filters.max_total} ×</button>}
             <button className="btn" onClick={() => watch.mutate(job)} disabled={watch.isPending}><Bell size={13}/> {watch.isSuccess ? '已在监控' : '有变化时提醒我'}</button>
             <a className="btn btn-ghost" href={exportUrl('xlsx')}><Download size={13}/> Excel</a>
             <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> 带照片网页</a>
