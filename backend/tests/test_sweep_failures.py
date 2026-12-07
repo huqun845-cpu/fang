@@ -144,3 +144,17 @@ def test_fill_details_reads_pages_without_details(session_factory):
 
 async def _async(value):
     return value
+
+
+def test_stations_found_without_fetching(session_factory):
+    """Coordinates saved some other way still get their station distance (limit 0, no credits)."""
+    asyncio.run(run_sweep(session_factory, lambda u: _async(listing_pages(u)), cities=["kl"], deals=["rent"]))
+    with session_factory() as db:
+        rec = db.scalars(select(HomeListing)).first()
+        rec.lat, rec.lon = 3.0890, 101.6915
+        db.commit()
+    out = asyncio.run(sweep_mod.fill_details(session_factory, None, 0))
+    assert out["located"] >= 1
+    with session_factory() as db:
+        rec = db.scalars(select(HomeListing).where(HomeListing.lat.is_not(None))).first()
+        assert rec.station == "Kuchai" and 0 < rec.station_m < 1000

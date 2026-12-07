@@ -164,14 +164,15 @@ def _track(task: asyncio.Task) -> None:
 
 
 class DetailsRequest(BaseModel):
-    limit: int = Field(100, ge=1, le=1000, description="Listing pages to read, about 1 credit each")
+    limit: int = Field(100, ge=0, le=1000,
+                       description="Listing pages to read, about 1 credit each; 0 only finds stations")
 
 
 @router.post("/homes/details", status_code=status.HTTP_202_ACCEPTED)
 async def start_details(body: DetailsRequest):
     """Read listing pages that have no details yet (coordinates, photos, phone), newest first."""
     fetch_html = make_html_fetcher()
-    if fetch_html is None:
+    if fetch_html is None and body.limit > 0:
         raise HTTPException(503, "长租买房采集还没配置：请先在设置页填写 Firecrawl key")
     _track(asyncio.create_task(fill_details(SessionLocal, fetch_html, body.limit,
                                             sweep_config()["concurrency"])))

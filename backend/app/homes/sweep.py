@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.collector.parser import ParsedListing, parse_listings
@@ -425,18 +425,36 @@ async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: l
             log.exception("homes: could not save detail page %s", url)
 
     await asyncio.gather(*(one(k, u) for k, u in urls.items()))
-    with session_factory() as db:
-        locate(db)
-        db.commit()
+    out["located"] = locate_all(session_factory)
     log.warning("homes: detail pages read %d, saved %d, failed %d", out["tried"], out["ok"], out["failed"])
     return out
 
 
-async def fill_details(session_factory: SessionFactory, fetch_html: Fetcher, limit: int,
+async def fill_details(session_factory: SessionFactory, fetch_html: Fetcher | None, limit: int,
                        concurrency: int = 3) -> dict:
-    """Read listing pages that have no details yet, outside a sweep (one at a time with sweeps)."""
+    """Read listing pages that have no details yet, outside a sweep (one at a time with sweeps).
+
+    With limit 0 nothing is fetched: listings that already have coordinates get their station.
+    """
     async with _sweep_lock:
+        if limit <= 0 or fetch_html is None:
+            return {"tried": 0, "ok": 0, "failed": 0, "located": locate_all(session_factory)}
         return await enrich(session_factory, fetch_html, [], limit, concurrency)
+
+
+def locate_all(session_factory: SessionFactory) -> int:
+    """Run locate in its own session; returns how many listings now have a station distance."""
+    try:
+        with session_factory() as db:
+            locate(db)
+            db.commit()
+            n = db.scalar(select(func.count()).select_from(HomeListing)
+                          .where(HomeListing.station_m.is_not(None))) or 0
+        log.warning("homes: %d listings have a station distance", n)
+        return n
+    except Exception:
+        log.exception("homes: finding nearest stations failed")
+        return 0
 
 
 def _building(group_key: str) -> str:
