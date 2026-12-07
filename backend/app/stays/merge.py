@@ -105,6 +105,7 @@ def filter_stays(stays: list[Stay], *, bedrooms: list[int] | None = None,
                  max_station_m: int | None = None, max_per_night: float | None = None,
                  min_rating: float | None = None, platforms: list[str] | None = None,
                  check_out: str | None = None, cheapest_only: bool = False,
+                 free_cancellation: bool = False, no_prepayment: bool = False,
                  sort: str = "price") -> list[Stay]:
     out = []
     for s in stays:
@@ -122,13 +123,33 @@ def filter_stays(stays: list[Stay], *, bedrooms: list[int] | None = None,
             continue
         if cheapest_only and not s.cheapest_in_group:
             continue
+        if free_cancellation and not s.free_cancellation:
+            continue
+        if no_prepayment and not s.no_prepayment:
+            continue
         out.append(s)
     keys = {
         "price": lambda s: _night(s, check_out),
         "price_desc": lambda s: -_night(s, check_out),
         "distance": lambda s: (s.station_m or 1e9, _night(s, check_out)),
         "rating": lambda s: (-(s.rating or 0), _night(s, check_out)),
+        "best": lambda s: best_score(s, check_out),
         "value": lambda s: _night(s, check_out) / max(0.5, (s.rating or 7) / 10) ** 2
         * (1 + (s.station_m or 800) / 2000),
     }
     return sorted(out, key=keys.get(sort, keys["price"]))
+
+
+def best_score(s: Stay, check_out: str | None = None) -> float:
+    """Lower is better: price per night, weighed by walk to the station and by guests' ratings.
+
+    Few or poor reviews (under 5 reviews, or under 7/10) push a stay down, so a cheap unknown
+    does not beat a well-rated one nearby.
+    """
+    night = _night(s, check_out)
+    walk = 1 + min(s.station_m if s.station_m is not None else 3000, 3000) / 1500
+    rating = s.rating if s.rating is not None else 7.5
+    quality = (10 / max(rating, 5)) ** 1.5
+    weak = (s.rating is not None and s.rating < 7) or (s.reviews is not None and s.reviews < 5) \
+        or (s.rating is None and not s.reviews)
+    return night * walk * quality * (1.35 if weak else 1.0)

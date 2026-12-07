@@ -135,6 +135,10 @@ async def process_run(session_factory: Callable[[], Session], job: Job, stays: l
                                                            StayWatch.check_in == job.query.check_in)))
         # evaluate before recording, so this run's own snapshots are not its "previous" run
         per_watch = [(w, evaluate(db, w, job, stays)) for w in watches]
+        from app.stays import favorites
+        fav_alerts = favorites.evaluate(job, stays)
+        if fav_alerts:
+            per_watch.append((favorites.watch_for_message(), fav_alerts))
         record_run(db, job, stays)
         for w, alerts in per_watch:
             if not alerts:

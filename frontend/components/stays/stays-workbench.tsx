@@ -51,7 +51,7 @@ export function StaysWorkbench() {
   const [jobId, setJobId] = useState('');
   const [page, setPage] = useState(0);
   const [filters, setFilters] = useState<StayFilterState>({
-    check_out: '', bedrooms: [], max_station_m: 800, max_per_night: '', platform: [], cheapest_only: false, sort: 'price',
+    check_out: '', bedrooms: [], max_station_m: 800, max_per_night: '', platform: [], cheapest_only: false, free_cancellation: false, no_prepayment: false, sort: 'best',
   });
 
   const checkOuts = [checkOut1, checkOut2].filter(Boolean);
@@ -81,7 +81,7 @@ export function StaysWorkbench() {
   });
 
   const favs = useStayFavs();
-  const [open, setOpen] = useState<{stay: Stay; checkIn: string; checkOut: string} | null>(null);
+  const [open, setOpen] = useState<{stay: Stay; checkIn: string; checkOut: string; jobId?: string} | null>(null);
   const shownNames = [...(results.data?.items ?? []).map(s => s.name), ...favs.favs.map(f => f.stay.name)];
   const titles = useStayTitles(shownNames);
 
@@ -177,21 +177,23 @@ export function StaysWorkbench() {
             </select>
             <input aria-label="每晚最高价" placeholder="每晚最高 RM" value={filters.max_per_night} onChange={e => setF({max_per_night: e.target.value})}/>
             <select aria-label="排序" value={filters.sort} onChange={e => setF({sort: e.target.value as StayFilterState['sort']})}>
-              <option value="price">最便宜优先</option><option value="value">性价比最高</option>
+              <option value="best">综合推荐（价格 + 地铁 + 评分）</option><option value="price">最便宜优先</option><option value="value">性价比最高</option>
               <option value="distance">离车站最近</option><option value="rating">评分最高</option>
             </select>
             <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> 同楼只看最便宜</label>
+            <button type="button" className={`chip ${filters.free_cancellation ? 'chip-on' : ''}`} onClick={() => setF({free_cancellation: !filters.free_cancellation})}>可免费取消</button>
+            <button type="button" className={`chip ${filters.no_prepayment ? 'chip-on' : ''}`} onClick={() => setF({no_prepayment: !filters.no_prepayment})}>无需预付</button>
             <button className="btn" onClick={() => watch.mutate(job)} disabled={watch.isPending}><Bell size={13}/> {watch.isSuccess ? '已在监控' : '有变化时提醒我'}</button>
             <a className="btn btn-ghost" href={exportUrl('xlsx')}><Download size={13}/> Excel</a>
             <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> 带照片网页</a>
           </div>
-          <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合` : '加载中…'} · 价格为马币，含各平台标示的税费 · 标题{titles.ai ? '已由 AI 翻译成中文' : '按房源信息生成中文（在设置里填 AI 密钥可翻译原标题）'}，点房源看详情</p>
+          <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合` : '加载中…'} · 价格为马币，含各平台标示的税费 · 标题{titles.ai ? '已由 AI 翻译成中文' : '按房源信息生成中文（在设置里填 AI 密钥可翻译原标题）'}，点房源看详情{filters.sort === 'best' ? ' · 综合推荐：评分低于 7 分或评价少于 5 条的排在后面' : ''}</p>
           {watch.isSuccess && <p className="settings-ok">已开始监控这组条件。每 24 小时重新采集一次价格，降价和新房源会推送到 Telegram（需先在设置里接好）。</p>}
           {watch.error && <p className="stays-error">{(watch.error as Error).message}</p>}
           <div className="stays-grid">
             {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in}
-              zh={titles.zh[s.name]} saved={favs.has(s)} onSave={() => favs.toggle(s, job.query.check_in, filters.check_out)}
-              onOpen={() => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out})}/>)}
+              zh={titles.zh[s.name]} saved={favs.has(s)} onSave={() => favs.toggle(s, job.id, filters.check_out || job.query.check_outs[0])}
+              onOpen={() => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>)}
           </div>
           {results.data && !results.data.items.length && <EmptyState title="没有符合条件的房源" detail="试试放宽步行距离、多选几个房数，或提高价格上限。"/>}
           {results.data && results.data.total > PAGE && <div className="stays-pager">
@@ -243,31 +245,64 @@ export function StaysWorkbench() {
       </aside>
     </div>
     {open && <StayDrawer stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
-      saved={favs.has(open.stay)} onSave={() => favs.toggle(open.stay, open.checkIn, open.checkOut)} onClose={() => setOpen(null)}/>}
+      saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
   </main>;
 }
 
-/** Saved stays with a walking/transit route through them, kept in this browser. */
+/** Saved stays: price changes since saving, a comparison table and one route through them all. */
 function FavsCard({favs, zh, onOpen, onRemove}: {favs: StayFav[]; zh: Record<string, string>; onOpen: (f: StayFav) => void; onRemove: (id: string) => void}) {
+  const [compare, setCompare] = useState(false);
+  const night = (f: StayFav) => f.last_per_night ?? (f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0])?.per_night ?? null;
   const located = favs.filter(f => f.stay.lat && f.stay.lon);
   const route = located.length ? `https://www.google.com/maps/dir/?${new URLSearchParams({api: '1', travelmode: 'transit',
     destination: `${located.at(-1)!.stay.lat},${located.at(-1)!.stay.lon}`,
     ...(located.length > 1 ? {waypoints: located.slice(0, -1).slice(0, 9).map(f => `${f.stay.lat},${f.stay.lon}`).join('|')} : {})}).toString()}` : '';
-  const cheapest = Math.min(...favs.map(f => (f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0])?.per_night ?? Infinity));
+  const prices = favs.map(night).filter((n): n is number => n != null);
+  const cheapest = prices.length ? Math.min(...prices) : null;
+  const dists = favs.map(f => f.stay.station_m).filter((n): n is number => n != null);
+  const nearest = dists.length > 1 ? Math.min(...dists) : null;
+  const ratings = favs.map(f => f.stay.rating).filter((n): n is number => n != null);
+  const top = ratings.length > 1 ? Math.max(...ratings) : null;
+  const title = (f: StayFav) => zh[f.stay.name] || stayTitleZh(f.stay);
   return <Card>
-    <div className="card-heading"><b><Heart size={14}/> 我的收藏</b><span>{favs.length ? `${favs.length} 套 · 存在本浏览器` : '点房源上的心收藏'}</span></div>
+    <div className="card-heading"><b><Heart size={14}/> 我的收藏</b><span>{favs.length ? `${favs.length} 套 · 降价或下架会提醒` : '点房源上的心收藏'}</span></div>
     {favs.map(f => {
-      const p = f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0];
+      const n = night(f);
+      const diff = f.saved_per_night != null && n != null ? n - f.saved_per_night : 0;
       return <div key={f.id} className="stays-run st-fav">
         <button type="button" className="st-fav-open" onClick={() => onOpen(f)}>
-          <b>{zh[f.stay.name] || stayTitleZh(f.stay)}</b>
-          <small>{platformLabel(f.stay.platform)} · {p ? `${rm(p.per_night)} / 晚` : '—'}{p && p.per_night === cheapest && favs.length > 1 ? ' · 最便宜' : ''} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{f.stay.station ? ` · ${f.stay.station} ${f.stay.station_m} 米` : ''}</small>
+          <b>{title(f)}</b>
+          <small>{platformLabel(f.stay.platform)} · {n != null ? `${rm(n)} / 晚` : '—'}{n != null && n === cheapest && favs.length > 1 ? ' · 最便宜' : ''} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{f.stay.station ? ` · ${f.stay.station} ${f.stay.station_m} 米` : ''}</small>
+          {f.gone ? <small className="stays-error">最近一次采集查不到了，可能已被订走</small>
+            : Math.abs(diff) >= 1 ? <small className={diff < 0 ? 'settings-ok' : 'stays-hint'}>{diff < 0 ? `比收藏时便宜 RM ${Math.round(-diff)}` : `比收藏时贵 RM ${Math.round(diff)}`}</small> : null}
         </button>
         <button className="icon-btn" aria-label="取消收藏" onClick={() => onRemove(f.id)}><Trash2 size={14}/></button>
       </div>;
     })}
+    {favs.length > 1 && <button type="button" className="btn btn-ghost st-route" onClick={() => setCompare(!compare)}>{compare ? '收起对比' : `对比这 ${favs.length} 套`}</button>}
     {located.length > 0 && <a className="btn btn-ghost st-route" href={route} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图串起收藏的房源{located.length > 10 ? '（前 10 套）' : ''}</a>}
-    {!favs.length && <small className="stays-hint">收藏后可以在这里对比价格、一次性导航过去看。</small>}
+    {!favs.length && <small className="stays-hint">收藏后可以在这里对比价格、一次性导航过去看；之后的采集如果降价或下架，会在“提醒”里告诉你（接了 Telegram 也会推送）。</small>}
+    {compare && <div className="vw-overlay" onClick={() => setCompare(false)}><div className="st-compare" onClick={e => e.stopPropagation()}>
+      <div className="card-heading"><b>收藏对比</b><button type="button" className="btn btn-ghost" onClick={() => setCompare(false)}>关闭</button></div>
+      <div className="data-table-wrap"><table className="data-table vw-compare">
+        <thead><tr><th>房源</th><th>每晚</th><th>总价</th><th>房型</th><th>地铁</th><th>评分</th><th>取消 / 预付</th><th>日期</th></tr></thead>
+        <tbody>{favs.map(f => {
+          const p = f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0];
+          const n = night(f);
+          return <tr key={f.id}>
+            <td><button type="button" className="stays-link-btn" onClick={() => { setCompare(false); onOpen(f); }}><b>{title(f)}</b></button><br/><small className="stays-hint">{platformLabel(f.stay.platform)}{f.gone ? ' · 已查不到' : ''}</small></td>
+            <td className={n != null && n === cheapest ? 'best' : ''}>{n != null ? rm(n) : '—'}</td>
+            <td>{p ? `${rm(p.total)}（${p.nights} 晚）` : '—'}</td>
+            <td>{f.stay.bedrooms ?? '?'} 房{f.stay.beds ? ` ${f.stay.beds} 床` : ''}{f.stay.bathrooms ? ` ${f.stay.bathrooms} 卫` : ''}</td>
+            <td className={nearest != null && f.stay.station_m === nearest ? 'best' : ''}>{f.stay.station ? `${f.stay.station} · 步行 ${f.stay.walk_min} 分钟` : '3 公里内无站'}</td>
+            <td className={top != null && f.stay.rating === top ? 'best' : ''}>{f.stay.rating ? `${f.stay.rating.toFixed(1)}（${f.stay.reviews ?? 0} 条）` : '暂无'}</td>
+            <td>{f.stay.free_cancellation ? '可免费取消' : '不确定'} · {f.stay.no_prepayment ? '无需预付' : '需预付'}</td>
+            <td>{f.checkIn.slice(5)} → {f.checkOut.slice(5)}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+      <p className="stays-hint">绿色是最便宜、离地铁最近、评分最高的。</p>
+    </div></div>}
   </Card>;
 }
 

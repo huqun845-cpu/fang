@@ -32,7 +32,7 @@ export interface Schedule extends Partial<StayQuery> {
 
 export interface StayFilterState {
   check_out: string; bedrooms: number[]; max_station_m: number; max_per_night: string; platform: Platform[];
-  cheapest_only: boolean; sort: 'price' | 'value' | 'distance' | 'rating' | 'price_desc';
+  cheapest_only: boolean; free_cancellation?: boolean; no_prepayment?: boolean; sort: 'best' | 'price' | 'value' | 'distance' | 'rating' | 'price_desc';
 }
 
 /** Query string for the backend's filtered views and exports. */
@@ -45,6 +45,8 @@ export function filterParams(f: StayFilterState, extra: Record<string, string | 
   if (max) q.set('max_per_night', max);
   f.platform.forEach(p => q.append('platform', p));
   if (f.cheapest_only) q.set('cheapest_only', 'true');
+  if (f.free_cancellation) q.set('free_cancellation', 'true');
+  if (f.no_prepayment) q.set('no_prepayment', 'true');
   q.set('sort', f.sort);
   for (const [k, v] of Object.entries(extra)) q.set(k, String(v));
   return q.toString();

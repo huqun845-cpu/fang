@@ -90,10 +90,13 @@ class StayFilters:
                  platform: Annotated[list[str] | None, Query()] = None,
                  check_out: str | None = None,
                  cheapest_only: bool = False,
-                 sort: Literal["price", "price_desc", "distance", "rating", "value"] = "price"):
+                 free_cancellation: bool = False,
+                 no_prepayment: bool = False,
+                 sort: Literal["best", "price", "price_desc", "distance", "rating", "value"] = "price"):
         self.kw = {"bedrooms": bedrooms, "max_station_m": max_station_m, "max_per_night": max_per_night,
                        "min_rating": min_rating, "platforms": platform, "check_out": check_out,
-                       "cheapest_only": cheapest_only, "sort": sort}
+                       "cheapest_only": cheapest_only, "free_cancellation": free_cancellation,
+                       "no_prepayment": no_prepayment, "sort": sort}
 
     def apply(self, stays: list[Stay]) -> list[Stay]:
         return filter_stays(stays, **self.kw)
@@ -176,3 +179,50 @@ async def translate_titles(body: TranslateBody, asker: Annotated[object, Depends
     from app.stays.translate import translate
     out, ai = await translate(body.texts, asker)
     return {"ai": ai, "zh": out}
+
+
+# ---- saved stays (server side, so every device sees them; checked after each run)
+
+class FavoriteAdd(BaseModel):
+    job_id: str = Field(min_length=1, max_length=40)
+    platform: str = Field(max_length=16)
+    listing_id: str = Field(max_length=80)
+    check_out: str = Field(max_length=10)
+
+
+class FavoriteNote(BaseModel):
+    note: str = Field(max_length=1000)
+
+
+@router.get("/favorites")
+def list_favorites():
+    from app.stays import favorites
+    return favorites.load()
+
+
+@router.post("/favorites", status_code=status.HTTP_201_CREATED)
+def add_favorite(body: FavoriteAdd, jobs: Jobs):
+    """Saves the stay as this run found it; later runs on the same dates update its price."""
+    from app.stays import favorites
+    job = _job(jobs, body.job_id)
+    stay = next((s for s in jobs.stays(body.job_id)
+                 if s.platform == body.platform and s.listing_id == body.listing_id), None)
+    if stay is None:
+        raise HTTPException(status_code=404, detail="这次采集里没有这套房源")
+    return favorites.add(stay, job.query.check_in.isoformat(), body.check_out)
+
+
+@router.patch("/favorites/{fav_id}")
+def note_favorite(fav_id: str, body: FavoriteNote):
+    from app.stays import favorites
+    fav = favorites.set_note(fav_id, body.note)
+    if fav is None:
+        raise HTTPException(status_code=404, detail="没有这条收藏")
+    return fav
+
+
+@router.delete("/favorites/{fav_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_favorite(fav_id: str):
+    from app.stays import favorites
+    favorites.remove(fav_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

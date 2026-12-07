@@ -192,3 +192,41 @@ def test_telegram_needs_a_message_first(api, monkeypatch):
     r = client.put("/api/v1/admin/integrations/telegram",
                    json={"bot_token": "123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ", "new_admin_password": "s3cret-pass"})
     assert r.status_code == 400 and "@kl_stay_bot" in r.json()["detail"]
+
+
+def test_saved_stays_alert_on_drop_and_gone(sessions, tmp_path, monkeypatch):
+    from app.stays import favorites
+    monkeypatch.setattr(favorites.settings, "stays_data_dir", str(tmp_path))
+    favorites.add(stay(1, 300), CI.isoformat(), CO.isoformat())
+    favorites.add(stay(2, 300), CI.isoformat(), CO.isoformat())
+    sent: list[str] = []
+    alerts = run(sessions, job("b", 10), [stay(1, 280)], sent)
+    kinds = sorted((a.kind, a.key) for a in alerts if a.watch_id == "favorites")
+    assert kinds == [("drop", "airbnb:1"), ("gone", "airbnb:2")]
+    assert any("收藏的房源" in m for m in sent)
+    saved = {f["id"]: f for f in favorites.load()}
+    assert saved["airbnb:1"]["last_per_night"] == 280 and saved["airbnb:2"]["gone"]
+    # the same price again raises nothing, and "gone" is not repeated
+    assert not [a for a in run(sessions, job("c", 20), [stay(1, 280)]) if a.watch_id == "favorites"]
+
+
+def test_favorites_api(api, tmp_path, monkeypatch):
+    from app.stays import favorites
+    client = api[0]
+    monkeypatch.setattr(favorites.settings, "stays_data_dir", str(tmp_path))
+
+    class FakeJobs:
+        def get(self, jid):
+            return job("j1", 0) if jid == "j1" else None
+
+        def stays(self, jid):
+            return [stay(7, 250)]
+    app.dependency_overrides[routes.get_jobs] = lambda: FakeJobs()
+    assert client.get("/api/v1/stays/favorites").json() == []
+    body = {"job_id": "j1", "platform": "airbnb", "listing_id": "7", "check_out": CO.isoformat()}
+    r = client.post("/api/v1/stays/favorites", json=body)
+    assert r.status_code == 201 and r.json()["saved_per_night"] == 250
+    assert client.post("/api/v1/stays/favorites", json={**body, "listing_id": "x"}).status_code == 404
+    assert client.patch("/api/v1/stays/favorites/airbnb:7", json={"note": "周六看"}).json()["note"] == "周六看"
+    assert client.delete("/api/v1/stays/favorites/airbnb:7").status_code == 204
+    assert client.get("/api/v1/stays/favorites").json() == []

@@ -1,6 +1,5 @@
-/** Chinese titles from the server cache, and short-stay favorites kept in this browser. */
-import {useEffect, useState} from 'react';
-import {useQuery} from '@tanstack/react-query';
+/** Chinese titles from the server cache, and saved short stays. */
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {apiFetch} from '@/lib/api/client';
 import type {HomeItem} from '@/lib/homes/types';
 import type {Stay} from './types';
@@ -15,36 +14,34 @@ export function useStayTitles(names: string[]): {zh: Record<string, string>; ai:
   return {zh: q.data?.zh ?? {}, ai: q.data?.ai ?? false};
 }
 
-export interface StayFav {id: string; stay: Stay; checkIn: string; checkOut: string; note: string; added: string}
-const KEY = 'fang-stay-favs';
+export interface StayFav {
+  id: string; stay: Stay; checkIn: string; checkOut: string; note: string; added: string;
+  saved_per_night: number | null; last_per_night: number | null; gone: boolean;
+}
 export const favId = (s: Pick<Stay, 'platform' | 'listing_id'>) => `${s.platform}:${s.listing_id}`;
 
-function read(): StayFav[] {
-  if (typeof window === 'undefined') return [];
-  try { return JSON.parse(window.localStorage.getItem(KEY) ?? '[]') as StayFav[]; } catch { return []; }
-}
-
-/** Saved short stays, shared by every component on the page and across tabs. */
+/** Saved short stays, kept on the server: every device sees them, and new runs update their prices. */
 export function useStayFavs() {
-  const [favs, setFavs] = useState<StayFav[]>([]);
-  useEffect(() => {
-    setFavs(read());
-    const sync = () => setFavs(read());
-    window.addEventListener('storage', sync);
-    window.addEventListener('fang-favs', sync);
-    return () => { window.removeEventListener('storage', sync); window.removeEventListener('fang-favs', sync); };
-  }, []);
-  const write = (next: StayFav[]) => { window.localStorage.setItem(KEY, JSON.stringify(next)); window.dispatchEvent(new Event('fang-favs')); };
+  const qc = useQueryClient();
+  const q = useQuery({queryKey: ['stay-favs'], queryFn: () => apiFetch<StayFav[]>('/api/v1/stays/favorites'), retry: false});
+  const favs = q.data ?? [];
+  const refresh = () => qc.invalidateQueries({queryKey: ['stay-favs']});
+  const add = useMutation({mutationFn: (b: {job_id: string; platform: string; listing_id: string; check_out: string}) =>
+    apiFetch('/api/v1/stays/favorites', {method: 'POST', body: JSON.stringify(b)}), onSuccess: refresh});
+  const del = useMutation({mutationFn: (id: string) => apiFetch(`/api/v1/stays/favorites/${encodeURIComponent(id)}`, {method: 'DELETE'}), onSuccess: refresh});
+  const note = useMutation({mutationFn: (v: {id: string; note: string}) =>
+    apiFetch(`/api/v1/stays/favorites/${encodeURIComponent(v.id)}`, {method: 'PATCH', body: JSON.stringify({note: v.note})}), onSuccess: refresh});
   return {
     favs,
+    error: (add.error || del.error) as Error | null,
     has: (s: Pick<Stay, 'platform' | 'listing_id'>) => favs.some(f => f.id === favId(s)),
-    toggle: (stay: Stay, checkIn: string, checkOut: string) => {
+    toggle: (stay: Stay, jobId: string, checkOut: string) => {
       const id = favId(stay);
-      write(read().some(f => f.id === id) ? read().filter(f => f.id !== id)
-        : [...read(), {id, stay, checkIn, checkOut, note: '', added: new Date().toISOString()}]);
+      if (favs.some(f => f.id === id)) del.mutate(id);
+      else add.mutate({job_id: jobId, platform: stay.platform, listing_id: stay.listing_id, check_out: checkOut});
     },
-    setNote: (id: string, note: string) => write(read().map(f => f.id === id ? {...f, note} : f)),
-    remove: (id: string) => write(read().filter(f => f.id !== id)),
+    setNote: (id: string, text: string) => note.mutate({id, note: text}),
+    remove: (id: string) => del.mutate(id),
   };
 }
 

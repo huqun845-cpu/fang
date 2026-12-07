@@ -184,3 +184,5 @@ body{background:#f4f6fb}
 .st-prices{display:flex;flex-wrap:wrap;gap:8px}.st-prices>div{border:1px solid var(--line);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;font-size:12px}.st-prices>div.on{border-color:#315efb;background:#f4f7ff}.st-prices b{font:800 18px Manrope}.st-prices span{display:none}
 .st-map{height:200px}.st-contact{display:flex;flex-direction:column;gap:8px;border:1px solid #bfe7cf;background:#f6fcf8;border-radius:12px;padding:12px 14px;margin-top:6px}.st-contact textarea{width:100%;font:inherit;font-size:12px;border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}.st-guests{width:70px}
 .st-fav{align-items:center}.st-fav-open{flex:1;text-align:left;background:none;border:0;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:2px;font:inherit}.st-route{margin-top:8px;display:inline-flex;gap:5px;align-items:center}
+.st-compare{margin:auto;background:#fff;border-radius:16px;padding:18px 20px;width:min(1000px,96vw);max-height:90vh;overflow:auto;box-shadow:0 20px 60px #0004}
+.st-compare .stays-link-btn{text-align:left}
