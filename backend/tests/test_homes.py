@@ -197,3 +197,23 @@ def test_match_shows_what_fits_and_what_to_check():
     assert m["pct"] == 100 and "能养宠物" in m["met"] and "没有公开电话" in m["risks"]
     m = ask.match(p, {"price": 2300, "walk_min": None, "features": [], "photos": [], "phone": "+60123"})
     assert m["pct"] < 50 and "能养宠物需问房东" in m["risks"] and "实拍未验证" in m["risks"]
+
+
+def test_rooms_never_mix_with_whole_units(session_factory):
+    from app.collector.parser import is_room_listing
+    from app.homes.models import HomeListing as HL
+
+    assert is_room_listing("Room rental near TRX, fully furnished", "https://x/1")
+    assert is_room_listing("Master Room @ Arte Plus", "https://x/2")
+    assert is_room_listing("Anything", "https://www.mudah.my/kuala-lumpur/rooms-for-rent/x", "Mudah")
+    assert is_room_listing("Cheap stay", "https://x/3", "iBilik")
+    assert not is_room_listing("Arte Plus 2 rooms fully furnished", "https://x/4")
+    assert not is_room_listing("Vortex KLCC 2 bedroom for rent", "https://x/5")
+    with session_factory() as db:
+        db.add(HL(key="room", source="Mudah", city="kl", deal="rent", url="https://x/room", price=700,
+                  first_price=700, lowest_price=700, name="TRX", title="Room rental near trx", bedrooms=2))
+        db.add(HL(key="unit", source="PropertyGuru", city="kl", deal="rent", url="https://x/unit", price=2300,
+                  first_price=2300, lowest_price=2300, name="Vortex", title="Vortex 2 bedroom", bedrooms=2))
+        db.commit()
+        assert [i["key"] for i in ask.answer(db, "吉隆坡两房2500以内")["items"]] == ["unit"]
+        assert [i["key"] for i in ask.answer(db, "吉隆坡单间1000以内")["items"]] == ["room"]

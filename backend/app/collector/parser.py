@@ -236,3 +236,17 @@ def parse_auctions(markdown: str, today=None) -> list[ParsedListing]:
             price=int(prices.group(1).replace(",", "")), bedrooms="", bathrooms="",
             size_sqft=_size(block.replace("**", "")), listed=f"auction {when.isoformat()}", url=m.group(2), features=features))
     return out
+
+
+_ROOM = re.compile(
+    r"\broom[\s-]*(?:rental|for[\s-]*rent|to[\s-]*let)|\brooms?[\s-]*for[\s-]*rent|\broom-rentals?|\brooms-for-rent|"
+    r"\b(?:single|master|middle|medium|small|big|queen|twin|share[d]?|sharing)[\s-]+(?:bed)?room\b|"
+    r"\bco-?living\b|\bsewa[\s-]+bilik\b|\bbilik[\s-]+(?:sewa|untuk[\s-]+disewa)\b|单间|合租|房间出租",
+    re.IGNORECASE)
+
+
+def is_room_listing(title: str | None, url: str | None, source: str | None = None) -> bool:
+    """A room in a shared home, not a whole unit (iBilik is rooms only)."""
+    if (source or "").lower() == "ibilik":
+        return True
+    return bool(_ROOM.search(f"{title or ''} {url or ''}"))

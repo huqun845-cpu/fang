@@ -330,6 +330,11 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
             "phone": r.phone, "key": r.key, "videos": r.videos or []}
 
 
+def _is_room(r: HomeListing) -> bool:
+    from app.collector.parser import is_room_listing
+    return "room" in (r.features or []) or is_room_listing(r.title or r.name, r.url, r.source)
+
+
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
     s = select(HomeListing).where(HomeListing.active.is_(True), HomeListing.city == p.city,
                                   HomeListing.deal == p.deal)
@@ -362,8 +367,9 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
                 or (r.furnishing is None and "fully furnished" in (r.features or []))]
     if p.auction:
         rows = [r for r in rows if "bank auction" in (r.features or [])]
-    if p.property_type == "room":
-        rows = [r for r in rows if r.source == "iBilik" or "room" in (r.title or "").lower()] or rows
+    # Rooms in shared homes and whole units are different things: never mix them.
+    want_room = p.property_type == "room"
+    rows = [r for r in rows if _is_room(r) == want_room]
     # one entry per unit across sites: the cheapest
     groups: dict[str, list[HomeListing]] = {}
     for r in rows:

@@ -9,7 +9,11 @@ import type {HomeItem} from '@/lib/homes/types';
 type Station = {line: string; name: string; lat: number; lon: number};
 const KL: L.LatLngTuple = [3.139, 101.6869];
 const LINE_COLOR: Record<string, string> = {LRT: '#e2231a', LRT3: '#7d2d8c', MRT: '#047940', Monorail: '#8dc63f', BRT: '#115740', KTM: '#1964b7'};
-const STATION_ZOOM = 13;  // stations appear once the map is zoomed in this far
+const STATION_ZOOM = 13;
+// CARTO's free basemaps now answer “API KEY REQUIRED”. OpenStreetMap's own tiles need no key (light use,
+// with credit); set NEXT_PUBLIC_MAP_TILES to another {z}/{x}/{y} URL, key included, to switch provider.
+const TILES = process.env.NEXT_PUBLIC_MAP_TILES || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+const TILE_CREDIT = process.env.NEXT_PUBLIC_MAP_CREDIT || '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> 贡献者';  // stations appear once the map is zoomed in this far
 
 export function priceShort(n?: number | null): string {
   if (n == null) return '—';
@@ -39,10 +43,7 @@ export default function ListingMap({items, activeUrl, saved, onSelect, fitKey, c
     if (!box.current || map.current) return;
     const m = L.map(box.current, {center: KL, zoom: 12, zoomControl: false, attributionControl: true});
     L.control.zoom({position: 'bottomright'}).addTo(m);
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      maxZoom: 19, subdomains: 'abcd',
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> · © <a href="https://carto.com/attributions">CARTO</a>',
-    }).addTo(m);
+    L.tileLayer(TILES, {maxZoom: 19, attribution: TILE_CREDIT}).addTo(m);
     pins.current = L.layerGroup().addTo(m);
     stationLayer.current = L.layerGroup();
     const toggle = () => {

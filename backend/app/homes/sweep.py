@@ -17,7 +17,7 @@ import httpx
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.collector.parser import ParsedListing, parse_listings
+from app.collector.parser import ParsedListing, is_room_listing, parse_listings
 from app.collector.service import (
     FETCH_ERRORS,
     Extractor,
@@ -207,6 +207,10 @@ def upsert(db: Session, items: list[tuple[ParsedListing, str, str]], now: dateti
             continue
         seen.add(key)
         beds, baths = first_int(item.bedrooms), first_int(item.bathrooms)
+        room = is_room_listing(item.title or item.name, item.url, item.source)
+        if room:  # “2 rooms” on a room listing is the flat's size, not what is being rented
+            beds = None
+            item.features = sorted({*(item.features or []), "room"})
         psf = round(item.price / item.size_sqft, 2) if item.size_sqft else None
         rec = db.get(HomeListing, key)
         if rec is None:
