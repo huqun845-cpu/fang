@@ -137,10 +137,12 @@ class JobStore:
     def list(self, limit: int = 20) -> list[Job]:
         if self.root.exists():
             for path in self.root.glob("*.json"):
-                if path.stem not in self.jobs:
-                    try:
-                        data = json.loads(path.read_text(encoding="utf-8"))
-                        self.jobs[path.stem] = Job.model_validate(data["job"])
-                    except (ValueError, KeyError):
-                        continue
+                # schedules.json and other stores share this folder: only job ids are job files.
+                if path.stem in self.jobs or not path.stem.isalnum():
+                    continue
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                    self.jobs[path.stem] = Job.model_validate(data["job"])
+                except (ValueError, KeyError, TypeError, OSError):
+                    continue
         return sorted(self.jobs.values(), key=lambda j: j.started_at, reverse=True)[:limit]

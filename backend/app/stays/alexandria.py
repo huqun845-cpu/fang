@@ -10,7 +10,9 @@ Caller = Callable[[str, str, dict], Awaitable[dict]]
 
 
 class AlexandriaError(RuntimeError):
-    pass
+    def __init__(self, message: str = "", retry_after: float | None = None):
+        super().__init__(message)
+        self.retry_after = retry_after
 
 
 class BudgetExceeded(AlexandriaError):
@@ -36,23 +38,36 @@ class CallStats:
         self.by_provider[provider] = self.by_provider.get(provider, 0) + 1
 
 
+RETRY_WAIT = 3.0   # seconds before the first retry; doubles each time
+_gates: dict[tuple[int, int], asyncio.Semaphore] = {}
+
+
+def _shared_gate(concurrency: int) -> asyncio.Semaphore:
+    """One limit for every collection running at once, so two jobs don't trip the provider's rate limit."""
+    key = (id(asyncio.get_running_loop()), concurrency)
+    if key not in _gates:
+        _gates[key] = asyncio.Semaphore(concurrency)
+    return _gates[key]
+
+
 def alexandria_caller(api_key: str, timeout: float = 90.0, concurrency: int = 6) -> Caller:
     """Return an async function that runs one provider capability and returns its data."""
     if not api_key:
         raise StaysNotConfigured("FIRECRAWL_API_KEY is not set")
-    sem = asyncio.Semaphore(concurrency)
     headers = {"Authorization": f"Bearer {api_key}"}
 
     async def call(provider: str, capability: str, options: dict) -> dict:
         body = {"alexandria": {"provider": provider, "capability": capability, "options": options}}
         last: Exception | None = None
-        async with sem:
-            for attempt in range(3):
+        async with _shared_gate(concurrency):
+            for attempt in range(4):
                 try:
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         r = await client.post(ALEXANDRIA_URL, headers=headers, json=body)
                     if r.status_code == 429 or r.status_code >= 500:
-                        raise AlexandriaError(f"{provider} HTTP {r.status_code}")
+                        wait = r.headers.get("retry-after", "")
+                        raise AlexandriaError(f"{provider} HTTP {r.status_code}",
+                                              float(wait) if wait.replace(".", "", 1).isdigit() else None)
                     r.raise_for_status()
                     results = (r.json().get("data") or {}).get("alexandria") or []
                     if not results:
@@ -65,7 +80,8 @@ def alexandria_caller(api_key: str, timeout: float = 90.0, concurrency: int = 6)
                     last = exc
                     if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500:
                         break
-                    await asyncio.sleep(1.5 * (attempt + 1))
+                    hinted = getattr(exc, "retry_after", None)
+                    await asyncio.sleep(min(hinted, 60) if hinted else RETRY_WAIT * 2 ** attempt)
         raise AlexandriaError(str(last))
     return call
 

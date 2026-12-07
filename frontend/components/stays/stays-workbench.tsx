@@ -22,6 +22,19 @@ function toggle<T>(list: T[], v: T): T[] {
   return list.includes(v) ? list.filter(x => x !== v) : [...list, v];
 }
 
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+function weekday(d: string): string { const t = new Date(`${d}T00:00:00`); return isNaN(t.getTime()) ? '' : WEEK[t.getDay()]; }
+function plus(d: string, n: number): string { const t = new Date(`${d}T00:00:00`); t.setDate(t.getDate() + n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; }
+/** 今晚、明晚、本周末、下周末、住一周、住两周 — any other range can still be typed into the date boxes. */
+function quickRanges(): [string, string, string][] {
+  const today = isoDay(0);
+  const dow = new Date(`${today}T00:00:00`).getDay();
+  const sat = dow === 6;
+  const fri = plus(today, sat ? 0 : (5 - dow + 7) % 7);
+  return [['今晚', today, plus(today, 1)], ['明晚', plus(today, 1), plus(today, 2)], ['本周末', fri, plus(fri, sat ? 1 : 2)],
+    ['下周末', plus(fri, sat ? 6 : 7), plus(fri, 9)], ['住一周', today, plus(today, 7)], ['住两周', today, plus(today, 14)]];
+}
+
 export function StaysWorkbench() {
   const qc = useQueryClient();
   const [checkIn, setCheckIn] = useState(isoDay(1));
@@ -110,14 +123,18 @@ export function StaysWorkbench() {
     <Card className="stays-form">
       <form onSubmit={e => { e.preventDefault(); if (!formError) start.mutate(); }}>
         <div className="stays-form-grid">
-          <div className="field"><label htmlFor="ci">入住</label><input id="ci" type="date" value={checkIn} onChange={e => setCheckIn(e.target.value)}/></div>
-          <div className="field"><label htmlFor="co1">退房</label><input id="co1" type="date" value={checkOut1} onChange={e => setCheckOut1(e.target.value)}/></div>
-          <div className="field"><label htmlFor="co2">或另一个退房日（可选）</label><input id="co2" type="date" value={checkOut2} onChange={e => setCheckOut2(e.target.value)}/></div>
+          <div className="field"><label htmlFor="ci">入住</label><input id="ci" type="date" value={checkIn} min={isoDay(0)} onChange={e => setCheckIn(e.target.value)}/><small className="stays-hint">{weekday(checkIn)}</small></div>
+          <div className="field"><label htmlFor="co1">退房</label><input id="co1" type="date" value={checkOut1} min={checkIn} onChange={e => setCheckOut1(e.target.value)}/><small className="stays-hint">{weekday(checkOut1)}{nightsBetween(checkIn, checkOut1) > 0 ? ` · 住 ${nightsBetween(checkIn, checkOut1)} 晚` : ''}</small></div>
+          <div className="field"><label htmlFor="co2">或另一个退房日（可选）</label><input id="co2" type="date" value={checkOut2} min={checkIn} onChange={e => setCheckOut2(e.target.value)}/><small className="stays-hint">{checkOut2 ? `${weekday(checkOut2)}${nightsBetween(checkIn, checkOut2) > 0 ? ` · 住 ${nightsBetween(checkIn, checkOut2)} 晚` : ''}` : '不需要就清空'}</small></div>
           <div className="field"><label htmlFor="mc">调用上限</label><input id="mc" type="number" min={1} max={3000} value={maxCalls} onChange={e => setMaxCalls(+e.target.value || 1)}/></div>
         </div>
         <div className="stays-form-row">
+          <span className="stays-label">快捷日期</span>
+          {quickRanges().map(([label, a, b]) => <button type="button" key={label} className={`chip ${checkIn === a && checkOut1 === b ? 'chip-on' : ''}`} onClick={() => { setCheckIn(a); setCheckOut1(b); setCheckOut2(''); }}>{label}</button>)}
+        </div>
+        <div className="stays-form-row">
           <span className="stays-label">房数</span>
-          {[2, 3, 4].map(b => <button type="button" key={b} className={`chip ${bedrooms.includes(b) ? 'chip-on' : ''}`} onClick={() => setBedrooms(toggle(bedrooms, b))}>{b === 4 ? '4+' : b}</button>)}
+          {[1, 2, 3, 4].map(b => <button type="button" key={b} className={`chip ${bedrooms.includes(b) ? 'chip-on' : ''}`} onClick={() => setBedrooms(toggle(bedrooms, b))}>{b === 4 ? '4+' : b}</button>)}
           <span className="stays-label">平台</span>
           {PLATFORMS.map(p => <button type="button" key={p.key} className={`chip ${platforms.includes(p.key) ? 'chip-on' : ''}`} onClick={() => setPlatforms(toggle(platforms, p.key))}>{p.label}</button>)}
         </div>
@@ -127,7 +144,7 @@ export function StaysWorkbench() {
             <option value={0}>自动（离入住远每 12 小时，临近每 30 分钟）</option>
             {[6, 12, 24, 48].map(h => <option key={h} value={h}>每 {h} 小时</option>)}
           </select>
-          <span className="stays-hint">每次约调用 {estimate} 次（上限 {maxCalls}）。{repeat ? '第一次一分钟内开始；过了入住日期自动停止。' : ''}</span>
+          <span className="stays-hint">每次约调用 {estimate} 次（上限 {maxCalls}），约用 {(Math.min(estimate, maxCalls) * 5).toLocaleString('en-MY')} 个 Firecrawl 额度。{repeat ? '第一次一分钟内开始；过了入住日期自动停止。' : ''}</span>
           <button className="btn" type="submit" disabled={!!formError || start.isPending}>{start.isPending ? '启动中…' : repeat ? '保存并开始' : '立即采集'}</button>
         </div>
         {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">先填 Firecrawl 密钥</Link></>}</p>}

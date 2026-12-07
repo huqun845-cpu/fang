@@ -107,6 +107,26 @@ class ScheduleStore:
             for raw in json.loads(self.path.read_text(encoding="utf-8")):
                 s = Schedule.model_validate(raw)
                 self.items[s.id] = s
+        if self._merge_duplicates():
+            self.save()
+
+    @staticmethod
+    def _same(s: ScheduleCreate) -> str:
+        return json.dumps(ScheduleCreate.model_validate(s.model_dump()).model_dump(mode="json"), sort_keys=True)
+
+    def _merge_duplicates(self) -> bool:
+        """Tapping “save” twice used to save the same collection twice, doubling the credits it spends."""
+        seen: dict[str, str] = {}
+        dupes = []
+        for s in sorted(self.items.values(), key=lambda x: x.created_at):
+            key = self._same(s)
+            if key in seen:
+                dupes.append(s.id)
+            else:
+                seen[key] = s.id
+        for i in dupes:
+            self.items.pop(i)
+        return bool(dupes)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +136,10 @@ class ScheduleStore:
         tmp.replace(self.path)
 
     def add(self, body: ScheduleCreate) -> Schedule:
+        key = self._same(body)
+        for existing in self.items.values():
+            if self._same(existing) == key:
+                return existing
         s = Schedule(**body.model_dump(), id=uuid.uuid4().hex[:10], created_at=datetime.now(UTC))
         self.items[s.id] = s
         self.save()
