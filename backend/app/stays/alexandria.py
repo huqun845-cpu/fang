@@ -60,7 +60,7 @@ def alexandria_caller(api_key: str, timeout: float = 90.0, concurrency: int = 6)
         body = {"alexandria": {"provider": provider, "capability": capability, "options": options}}
         last: Exception | None = None
         async with _shared_gate(concurrency):
-            for attempt in range(4):
+            for attempt in range(3):
                 try:
                     async with httpx.AsyncClient(timeout=timeout) as client:
                         r = await client.post(ALEXANDRIA_URL, headers=headers, json=body)

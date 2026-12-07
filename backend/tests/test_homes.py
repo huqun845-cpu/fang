@@ -217,3 +217,22 @@ def test_rooms_never_mix_with_whole_units(session_factory):
         db.commit()
         assert [i["key"] for i in ask.answer(db, "吉隆坡两房2500以内")["items"]] == ["unit"]
         assert [i["key"] for i in ask.answer(db, "吉隆坡单间1000以内")["items"]] == ["room"]
+
+
+def test_offices_markdown_and_absurd_sizes_are_cleaned(session_factory):
+    from app.collector.parser import clean_title, is_commercial_listing
+    from app.homes.models import HomeListing as HL
+
+    assert is_commercial_listing("Office space for rent, Jalan Ampang", "https://x/o")
+    assert is_commercial_listing("Shop lot ground floor", "https://x/s")
+    assert not is_commercial_listing("Arcoris SOHO fully furnished", "https://x/h")
+    assert clean_title("### **Vortex KLCC** 2 rooms") == "Vortex KLCC 2 rooms"
+    with session_factory() as db:
+        db.add(HL(key="o", source="Mudah", city="kl", deal="rent", url="https://x/o", price=549, first_price=549,
+                  lowest_price=549, name="Office", title="Office space for rent", bedrooms=None))
+        db.add(HL(key="h", source="Mudah", city="kl", deal="rent", url="https://x/h", price=300, first_price=300,
+                  lowest_price=300, name="### Pangsapuri", title="### Pangsapuri", size_sqft=1200))
+        db.commit()
+        items = ask.answer(db, "吉隆坡租房1000以内")["items"]
+        assert [i["key"] for i in items] == ["h"]
+        assert items[0]["name"] == "Pangsapuri" and items[0]["size_sqft"] is None

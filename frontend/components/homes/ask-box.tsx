@@ -22,7 +22,8 @@ export function CollectionCard() {
   return <Card>
     <div className="card-heading"><strong>后台采集</strong></div>
     {stats.data && !stats.data.configured && <p className="stays-error">还没填 Firecrawl 密钥，<Link href="/stays/settings">去设置</Link>。</p>}
-    <p className="stays-hint">库里在挂房源 {total.toLocaleString('en-MY')} 套（{Object.entries(DEAL_ZH).map(([k, v]) => `${v} ${stats.data?.active.filter(x => x.deal === k).reduce((s, x) => s + x.count, 0) ?? 0}`).join('，')}） · 城市 {stats.data?.config.cities.map(c => CITY_ZH[c] ?? c).join('、')} · 每 {stats.data?.config.full_hours} 小时全量、每 {stats.data?.config.fresh_minutes} 分钟增量</p>
+    {!stats.data ? <p className="stays-hint">{stats.isError ? `读取采集状态失败：${(stats.error as Error).message}` : '读取采集状态…'}</p>
+      : <p className="stays-hint">库里在挂房源 {total.toLocaleString('en-MY')} 套（{Object.entries(DEAL_ZH).map(([k, v]) => [v, stats.data.active.filter(x => x.deal === k).reduce((s, x) => s + x.count, 0)] as const).filter(([, n]) => n > 0).map(([v, n]) => `${v} ${n.toLocaleString('en-MY')}`).join('，') || '暂无'}） · 城市 {stats.data.config.cities.map(c => CITY_ZH[c] ?? c).join('、')} · 每 {stats.data.config.full_hours} 小时全量、每 {stats.data.config.fresh_minutes} 分钟增量</p>}
     {last && <div className="stays-log">
       <div>上次{last.kind === 'full' ? '全量' : '增量'}：{new Date(last.started_at).toLocaleString('zh-CN', {timeZone: 'Asia/Kuala_Lumpur'})}{last.finished_at ? '' : '（进行中）'}</div>
       <div>读页 {last.fetches} · 房源 {last.read} · 新 {last.new} · 降价 {last.price_drops}</div>

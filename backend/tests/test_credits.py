@@ -63,3 +63,11 @@ def test_self_hosted_scraping_does_not_switch_off_the_guard(monkeypatch):
     credits._state.update(at=0.0, key="", value=None)
     assert asyncio.run(credits.remaining_credits("fc-key")) == 1023 and asked
     assert asyncio.run(credits.remaining_credits("")) is None
+
+
+def test_auto_status_reports_pause(client, monkeypatch):
+    async def low(key):
+        return 1023
+    monkeypatch.setattr(credits, "remaining_credits", low)
+    r = client.get("/api/v1/stays/auto-status").json()
+    assert r["paused"] is True and r["remaining_credits"] == 1023

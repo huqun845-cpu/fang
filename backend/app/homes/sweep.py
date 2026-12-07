@@ -17,7 +17,13 @@ import httpx
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.collector.parser import ParsedListing, is_room_listing, parse_listings
+from app.collector.parser import (
+    ParsedListing,
+    clean_title,
+    is_commercial_listing,
+    is_room_listing,
+    parse_listings,
+)
 from app.collector.service import (
     FETCH_ERRORS,
     Extractor,
@@ -206,6 +212,9 @@ def upsert(db: Session, items: list[tuple[ParsedListing, str, str]], now: dateti
         if key in seen or len(key) > MAX_KEY:
             continue
         seen.add(key)
+        if is_commercial_listing(item.title or item.name, item.url):
+            continue  # offices and shops are not homes
+        item.name, item.title = clean_title(item.name), clean_title(item.title)
         beds, baths = first_int(item.bedrooms), first_int(item.bathrooms)
         room = is_room_listing(item.title or item.name, item.url, item.source)
         if room:  # “2 rooms” on a room listing is the flat's size, not what is being rented

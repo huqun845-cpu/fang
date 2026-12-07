@@ -102,6 +102,8 @@ export function ViewingDesk() {
     onSuccess: () => qc.invalidateQueries({queryKey: ['home-alerts']}),
   });
   const ask = (value: string) => { const v = value.trim(); setText(v); setAskQ(v); setDrop([]); setTab('list'); watch.reset(); stayJob.reset(); };
+  // Switching between monthly and nightly starts clean: the other mode's question, tags and results go.
+  const switchMode = (m: 'rent' | 'stay') => { if (m === mode) return; setMode(m); setAskQ(''); setText(''); setDrop([]); stayJob.reset(); watch.reset(); };
   const askStay = () => {
     const [, m1, d1] = stayIn.split('-').map(Number), [, m2, d2] = stayOut.split('-').map(Number);
     ask(`${text.replace(/日租|\d{1,2}月\d{1,2}号到\d{1,2}月\d{1,2}号|\d房/g, '').trim() || '吉隆坡'} 日租 ${stayBeds}房 ${m1}月${d1}号到${m2}月${d2}号`);
@@ -128,7 +130,9 @@ export function ViewingDesk() {
   const showMap = (item: HomeItem) => { setMapItem(item); setTab('map'); setDetail(null); };
 
   const savedCount = favs.data?.length ?? 0;
-  const shown = askQ ? (r && r.parsed.deal !== 'stay' ? r.items : []) : (listings.data?.items ?? []);
+  const stayItems = useMemo(() => (r && r.parsed.deal === 'stay' ? r.items.map(i => ({...i, price: i.per_night != null ? Math.round(i.per_night) : undefined})) : []), [r]);
+  // Monthly listings only belong to the rent mode; a short-stay question shows its own results.
+  const shown = askQ ? (r && r.parsed.deal !== 'stay' ? r.items : []) : mode === 'rent' ? (listings.data?.items ?? []) : [];
   const shownCount = askQ ? (r?.total ?? 0) : (listings.data?.total ?? 0);
   const nearCount = shown.filter(i => i.station_m != null && i.station_m <= 800).length;
   const current = focus && shown.some(i => i.url === focus.url) ? focus : shown[0] ?? null;
@@ -145,8 +149,8 @@ export function ViewingDesk() {
         <p>用中文说出你要的房子，马上从已采集的房源里挑出来；收藏后自动排看房路线、生成问房东的话术。</p>
       </div>
       {rentOn && <div className="vw-mode" role="group" aria-label="租房方式">
-        <button type="button" className={mode === 'rent' ? 'on' : ''} onClick={() => setMode('rent')}>长租</button>
-        <button type="button" className={mode === 'stay' ? 'on' : ''} onClick={() => setMode('stay')}>日租 · 选日期</button>
+        <button type="button" className={mode === 'rent' ? 'on' : ''} onClick={() => switchMode('rent')}>长租</button>
+        <button type="button" className={mode === 'stay' ? 'on' : ''} onClick={() => switchMode('stay')}>日租 · 选日期</button>
       </div>}
       <form className="vw-search" onSubmit={e => { e.preventDefault(); if (mode === 'stay') askStay(); else ask(text); }}>
         <Search size={18} className="vw-search-icon"/>
@@ -267,7 +271,7 @@ export function ViewingDesk() {
     {tab === 'route' && <RoutePanel favs={favs.data ?? []} deal={shownDeal} onUpdate={b => update.mutate(b)} onRemove={id => remove.mutate(id)}
       onOpen={setDetail} onChat={openChat} onMap={showMap} onGoList={() => setTab('list')}/>}
 
-    {tab === 'map' && <MapPanel favs={favs.data ?? []} list={shown.length ? shown : listings.data?.items ?? []} item={mapItem} setItem={setMapItem} onOpen={setDetail} onChat={openChat}/>}
+    {tab === 'map' && <MapPanel favs={favs.data ?? []} list={stayItems.length ? stayItems : shown.length ? shown : mode === 'rent' ? listings.data?.items ?? [] : []} item={mapItem} setItem={setMapItem} onOpen={setDetail} onChat={openChat}/>}
 
     {tab === 'ask' && <AskPanel favs={favs.data ?? []} deal={shownDeal} onChat={openChat} onGoList={() => setTab('list')}/>}
 
@@ -460,7 +464,9 @@ function DetailDrawer({item, deal, saved, onClose, onSave, onChat, onMap}: {item
           <b>联系方式</b>
           {item.phone ? <span><Phone size={13}/> {item.phone}</span> : <span className="stays-hint">房源页没有公开电话，可以在原帖里联系房东或中介，或者复制问询话术发过去。</span>}
         </div>
-        <iframe className="vw-map-small" title="房源位置" src={mapsEmbed(item)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>
+        {item.lat != null && item.lon != null
+          ? <div className="vw-map-small"><ListingMap items={[item]} activeUrl={item.url} saved={() => saved} onSelect={() => undefined} fitKey={item.url}/></div>
+          : <p className="stays-hint vw-map-none"><MapPin size={13}/> 这套房还没有坐标，点下面的“大地图”按小区名在谷歌地图里找。</p>}
         <div className="vw-actions wrap">
           <button type="button" className={`btn ${saved ? 'btn-ghost' : ''}`} onClick={onSave}><Heart size={13}/> {saved ? '已收藏' : '收藏'}</button>
           <button type="button" className="btn vw-wa" onClick={onChat}><MessageCircle size={13}/> WhatsApp 问询</button>
@@ -614,7 +620,8 @@ function AskPanel({favs, deal, onChat, onGoList}: {favs: Favorite[]; deal: Deal;
   const ranked = items.map(item => ({item, m: matchScore(item, criteria)})).sort((a, b) => b.m.score - a.m.score || (a.item.price ?? 0) - (b.item.price ?? 0));
   if (!items.length) return <Card><EmptyState title="先收藏几套房源" detail="收藏 2 套以上，这里会自动对比地铁距离、价格、入住前要准备的钱，并生成问房东的 WhatsApp 问题。"/><div className="vw-center"><button className="btn" onClick={onGoList}>去挑房源</button></div></Card>;
   const cheapest = Math.min(...items.map(i => i.price ?? Infinity));
-  const nearest = Math.min(...items.map(i => i.station_m ?? Infinity));
+  const known = items.filter(i => i.station_m != null);
+  const nearest = known.length >= 2 ? Math.min(...known.map(i => i.station_m!)) : null;  // only compare what we know
   return <>
     {items.length >= 2 && <Card>
       <div className="card-heading"><b>看房对比</b><span>自动生成 · {items.length} 套</span></div>
@@ -624,15 +631,15 @@ function AskPanel({favs, deal, onChat, onGoList}: {favs: Favorite[]; deal: Deal;
           <td><b>{i.name}</b><br/><small className="stays-hint">{i.source}</small></td>
           <td className={i.price === cheapest ? 'best' : ''}>{rm(i.price)}</td>
           {deal === 'rent' && <td>{i.price ? rm(moveInCost(i.price)) : '—'}</td>}
-          <td>{i.bedrooms ?? '?'} 房{i.bathrooms ? ` ${i.bathrooms} 卫` : ''}</td>
+          <td>{i.bedrooms != null ? `${i.bedrooms} 房${i.bathrooms ? ` ${i.bathrooms} 卫` : ''}` : '房数待问'}</td>
           <td>{i.size_sqft ? `${Math.round(i.size_sqft)} 平方尺` : '—'}</td>
-          <td className={i.station_m != null && i.station_m === nearest ? 'best' : ''}>{i.station ? `${i.station} ${i.station_m} 米` : '未知'}</td>
+          <td className={nearest != null && i.station_m === nearest ? 'best' : ''}>{i.station_m != null ? `${i.station || i.station_line || '地铁站'} · 步行 ${i.walk_min ?? Math.max(1, Math.round(i.station_m / 80))} 分钟（${i.station_m} 米）` : '待补全'}</td>
           <td>{furnishingLabel(i.furnishing) || '待问'}</td>
           <td>{(i.features ?? []).includes('zero deposit') ? '免押金' : '待问'}</td>
           <td>{i.phone ? '有' : '无'}</td>
         </tr>)}</tbody>
       </table></div>
-      <p className="stays-hint">绿色是这几套里最便宜、离地铁最近的。天桥或有盖走廊、访客通行、押金方式这些房源页通常不写，已放进下面的问询清单。</p>
+      <p className="stays-hint">绿色是这几套里最便宜的{nearest != null ? '，以及已知地铁距离里最近的' : ''}。天桥或有盖走廊、访客通行、押金方式这些房源页通常不写，已放进下面的问询清单。</p>
     </Card>}
 
     <Card>

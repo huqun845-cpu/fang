@@ -318,9 +318,11 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
     feats = r.features or []
     auction = next((f.split(" ", 1)[1] for f in feats if f.startswith("auction ")), None)
     estimate = next((f.split(" ", 1)[1] for f in feats if f.startswith("estimate ")), None)
-    return {"source": r.source, "name": r.name, "title": r.title, "area": r.area, "url": r.url,
+    from app.collector.parser import clean_title
+    size = _plausible_size(r)
+    return {"source": r.source, "name": clean_title(r.name), "title": clean_title(r.title), "area": r.area, "url": r.url,
             "price": r.price, "first_price": r.first_price, "price_cuts": r.price_cuts,
-            "bedrooms": r.bedrooms, "bathrooms": r.bathrooms, "size_sqft": r.size_sqft, "psf": r.psf,
+            "bedrooms": r.bedrooms, "bathrooms": r.bathrooms, "size_sqft": size, "psf": r.psf if size else None,
             "features": r.features, "days_listed": (datetime.now(UTC) - first).days,
             "below_building_pct": below, "other_sites": others,
             "auction_date": auction, "auction_estimate": estimate,
@@ -333,6 +335,21 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
 def _is_room(r: HomeListing) -> bool:
     from app.collector.parser import is_room_listing
     return "room" in (r.features or []) or is_room_listing(r.title or r.name, r.url, r.source)
+
+
+def _is_commercial(r: HomeListing) -> bool:
+    from app.collector.parser import is_commercial_listing
+    return is_commercial_listing(r.title or r.name, r.url)
+
+
+def _plausible_size(r: HomeListing) -> float | None:
+    """A size that makes the rent absurdly cheap per square foot is a parsing slip or a room."""
+    if not r.size_sqft:
+        return None
+    psf = r.price / r.size_sqft
+    if (r.deal == "rent" and psf < 0.5) or (r.deal == "buy" and psf < 50) or r.size_sqft > 20000:
+        return None
+    return r.size_sqft
 
 
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
@@ -369,7 +386,7 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
         rows = [r for r in rows if "bank auction" in (r.features or [])]
     # Rooms in shared homes and whole units are different things: never mix them.
     want_room = p.property_type == "room"
-    rows = [r for r in rows if _is_room(r) == want_room]
+    rows = [r for r in rows if _is_room(r) == want_room and not _is_commercial(r)]
     # one entry per unit across sites: the cheapest
     groups: dict[str, list[HomeListing]] = {}
     for r in rows:

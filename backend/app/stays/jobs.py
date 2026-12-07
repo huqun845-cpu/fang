@@ -43,14 +43,24 @@ async def collect(query: StayQuery, call: Caller, progress: JobProgress) -> list
     """Query every platform for every check-out date at once, then merge and enrich."""
     stats = CallStats(max_calls=query.max_calls)
     progress.max_calls = query.max_calls
-    capped = budgeted(call, stats)
+    budget = budgeted(call, stats)
+
+    def sync() -> None:
+        progress.calls, progress.failed_calls = stats.calls, stats.failed
+        progress.by_provider = dict(stats.by_provider)
+
+    async def capped(provider: str, capability: str, options: dict) -> dict:
+        # keep the page's “calls n/400” moving even before the first log line
+        try:
+            return await budget(provider, capability, options)
+        finally:
+            sync()
     area = AREAS[query.area]
 
     def log(msg: str) -> None:
         progress.log.append(f"{datetime.now(UTC):%H:%M:%S} {msg}")
         progress.log[:] = progress.log[-200:]
-        progress.calls, progress.failed_calls = stats.calls, stats.failed
-        progress.by_provider = dict(stats.by_provider)
+        sync()
 
     async def run(platform: str, check_out) -> list[Stay]:
         try:
@@ -67,6 +77,9 @@ async def collect(query: StayQuery, call: Caller, progress: JobProgress) -> list
     group_same_building(stays, query.check_outs[0].isoformat())
     log(f"done: {len(stays)} listings after merging, {stats.calls} calls")
     return stays
+
+
+JOB_TIMEOUT_S = 40 * 60   # a run that has not finished by then is stuck, not slow
 
 
 class JobStore:
@@ -90,9 +103,12 @@ class JobStore:
 
     async def _run(self, job: Job, call: Caller) -> None:
         try:
-            stays = await collect(job.query, call, job.progress)
+            stays = await asyncio.wait_for(collect(job.query, call, job.progress), JOB_TIMEOUT_S)
             job.status, job.total = "done", len(stays)
             self.results[job.id] = stays
+        except TimeoutError:
+            job.status, job.error = "failed", f"采集超过 {JOB_TIMEOUT_S // 60} 分钟没完成，已停止"
+            stays = []
         except Exception as exc:  # noqa: BLE001 - record any failure on the job
             job.status, job.error = "failed", str(exc)
             stays = []

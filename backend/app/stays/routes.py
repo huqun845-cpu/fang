@@ -147,3 +147,15 @@ def delete_schedule(schedule_id: str, schedules: Schedules):
     if not schedules.remove(schedule_id):
         raise HTTPException(status_code=404, detail="找不到这个定时采集")
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/auto-status")
+async def auto_status():
+    """Whether scheduled collection is paused for lack of official Firecrawl credits (checking is free)."""
+    from app.core.config import settings
+    from app.core.credits import remaining_credits
+    from app.core.secrets import firecrawl_key
+
+    left = await remaining_credits(firecrawl_key())
+    return {"remaining_credits": left, "min_credits": settings.min_credits,
+            "paused": left is not None and left < settings.min_credits}

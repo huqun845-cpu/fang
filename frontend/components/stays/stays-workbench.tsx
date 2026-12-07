@@ -58,6 +58,7 @@ export function StaysWorkbench() {
 
   const jobs = useQuery({queryKey: ['stay-jobs'], queryFn: () => apiFetch<Job[]>('/api/v1/stays/jobs'), retry: false,
     refetchInterval: q => (q.state.data?.some(j => j.status === 'running') ? 4000 : 30_000)});
+  const auto = useQuery({queryKey: ['stay-auto'], queryFn: () => apiFetch<{remaining_credits: number | null; min_credits: number; paused: boolean}>('/api/v1/stays/auto-status'), retry: false, staleTime: 300_000});
   const schedules = useQuery({queryKey: ['stay-schedules'], queryFn: () => apiFetch<Schedule[]>('/api/v1/stays/schedules'), retry: false});
   const watches = useQuery({queryKey: ['stay-watches'], queryFn: () => apiFetch<Watch[]>('/api/v1/stays/watches'), retry: false});
   const alerts = useQuery({queryKey: ['stay-alerts'], queryFn: () => apiFetch<StayAlert[]>('/api/v1/stays/alerts?limit=20'), retry: false, refetchInterval: 60_000});
@@ -144,7 +145,7 @@ export function StaysWorkbench() {
             <option value={0}>自动（离入住远每 12 小时，临近每 30 分钟）</option>
             {[6, 12, 24, 48].map(h => <option key={h} value={h}>每 {h} 小时</option>)}
           </select>
-          <span className="stays-hint">每次约调用 {estimate} 次（上限 {maxCalls}），约用 {(Math.min(estimate, maxCalls) * 5).toLocaleString('en-MY')} 个 Firecrawl 额度。{repeat ? '第一次一分钟内开始；过了入住日期自动停止。' : ''}</span>
+          <span className="stays-hint">每次约调用 {estimate} 次（上限 {maxCalls}），约用 {(Math.min(estimate, maxCalls) * 5).toLocaleString('en-MY')} 个 Firecrawl 额度。{repeat ? '第一次一分钟内开始；过了入住日期自动停止。' : ''}{auto.data?.remaining_credits != null ? ` 现在剩 ${auto.data.remaining_credits.toLocaleString('en-MY')} 个额度。` : ''}</span>
           <button className="btn" type="submit" disabled={!!formError || start.isPending}>{start.isPending ? '启动中…' : repeat ? '保存并开始' : '立即采集'}</button>
         </div>
         {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">先填 Firecrawl 密钥</Link></>}</p>}
@@ -220,6 +221,7 @@ export function StaysWorkbench() {
         </Card>
         <Card>
           <div className="card-heading"><b>定时采集</b><span>服务器自动运行</span></div>
+          {auto.data?.paused && <p className="stays-error">Firecrawl 额度只剩 {auto.data.remaining_credits?.toLocaleString('en-MY')}，低于保护线 {auto.data.min_credits.toLocaleString('en-MY')}，定时采集已暂停。充值或换新密钥后会自动恢复。</p>}
           {(schedules.data ?? []).map(s => <div key={s.id} className="stays-run">
             <b>{s.check_in ? `${s.check_in.slice(5)} → ${s.check_outs.map(c => c.slice(5)).join(' / ')}` : `${s.days_ahead} 天后入住，住 ${s.nights.join('/')} 晚`}</b>
             <small>每 {formatInterval(s.interval_minutes ?? s.every_hours * 60)}{s.adaptive ? '（自动）' : ''} · 上次 {s.last_run_at ? new Date(s.last_run_at).toLocaleString('zh-CN') : '还没运行'}</small>

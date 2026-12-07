@@ -87,10 +87,10 @@ export interface Question {id: string; zh: string; en: string}
 export const QUESTIONS: Question[] = [
   {id: 'available', zh: '这套房现在还在吗？最早什么时候可以入住？', en: 'Is the unit still available? When is the earliest move-in date?'},
   {id: 'real', zh: '照片是实拍吗？现场和照片一样吗？', en: 'Are the photos of this actual unit, and does it look the same now?'},
-  {id: 'deposit', zh: '押金怎么收（几个月押金加水电押金）？可以付现金或转账吗？', en: 'What deposit is required (months of rent plus utilities), and can I pay by cash or bank transfer?'},
+  {id: 'deposit', zh: '押金怎么收（几个月押金加水电押金）？', en: 'What deposit is required (months of rent plus utilities)?'},
   {id: 'nodeposit', zh: '可以免押金或减押金吗？', en: 'Is a zero or reduced deposit possible?'},
   {id: 'lease', zh: '最短租多久？可以签半年或一年吗？', en: 'What is the minimum lease? Is 6 or 12 months possible?'},
-  {id: 'walk', zh: '到最近的地铁站怎么走？有天桥或有盖走廊吗？大概几分钟？', en: 'How do I walk to the nearest station? Is there a covered walkway or bridge, and how many minutes?'},
+  {id: 'walk', zh: '到最近的地铁站怎么走？走路大概几分钟？', en: 'How do I walk to the nearest station, and how many minutes does it take?'},
   {id: 'access', zh: '访客进出要登记吗？有访客通行码或门禁卡吗？', en: 'How do visitors get in? Is there a visitor pass or access card?'},
   {id: 'bills', zh: '租金包含哪些费用（管理费、网络、水电）？', en: 'What does the rent include (maintenance fee, internet, utilities)?'},
   {id: 'parking', zh: '有车位吗？要另外付钱吗？', en: 'Is there a parking bay, and is it extra?'},

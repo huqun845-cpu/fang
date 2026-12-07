@@ -250,3 +250,19 @@ def is_room_listing(title: str | None, url: str | None, source: str | None = Non
     if (source or "").lower() == "ibilik":
         return True
     return bool(_ROOM.search(f"{title or ''} {url or ''}"))
+
+
+_COMMERCIAL = re.compile(
+    r"\boffice\b|\bshop[\s-]*(?:lot|house|office)\b|\bretail\b|\bwarehouse\b|\bfactory\b|\bco-?working\b|"
+    r"\bcommercial\b|\bvirtual office\b|\bpejabat\b|\bkedai\b|\bkilang\b|\bgudang\b|写字楼|办公室|店铺|商铺|仓库|厂房",
+    re.IGNORECASE)
+
+
+def is_commercial_listing(title: str | None, url: str | None) -> bool:
+    """Offices, shops and warehouses are not homes. (“SOHO” and “serviced residence” stay.)"""
+    return bool(_COMMERCIAL.search(f"{title or ''} {url or ''}"))
+
+
+def clean_title(text: str | None) -> str:
+    """Drop markdown left over in titles: #, **, leading bullets."""
+    return re.sub(r"\s{2,}", " ", re.sub(r"[#*_`]+|^\s*[-•]\s*", " ", text or "")).strip()
