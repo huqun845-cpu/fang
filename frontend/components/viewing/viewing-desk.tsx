@@ -9,11 +9,12 @@ import {
 } from 'lucide-react';
 import {AlertsCard, CollectionCard} from '@/components/homes/ask-box';
 import {StayResults} from './stay-results';
+import {useFeatures} from '@/lib/features';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {featureLabel, furnishingLabel} from '@/lib/i18n';
 import {CITY_OPTIONS} from '@/lib/search/criteria';
-import {EXAMPLES, safeUrl, type AskResult, type HomeItem, type HomeVideo} from '@/lib/homes/types';
+import {EXAMPLES, STAY_EXAMPLES, safeUrl, type AskResult, type HomeItem, type HomeVideo} from '@/lib/homes/types';
 import {
   CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
   moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
@@ -55,7 +56,9 @@ export function ViewingDesk() {
   const [mobileMap, setMobileMap] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
   const [drop, setDrop] = useState<string[]>([]);
-  const [mode, setMode] = useState<'rent' | 'stay'>('rent');
+  const [modeChoice, setMode] = useState<'rent' | 'stay'>('rent');
+  const {rent: rentOn} = useFeatures();  // monthly rent can be hidden from the settings page
+  const mode = rentOn ? modeChoice : 'stay';
   const [stayIn, setStayIn] = useState(() => isoDay(1));
   const [stayOut, setStayOut] = useState(() => isoDay(3));
   const [stayBeds, setStayBeds] = useState('2');
@@ -69,7 +72,7 @@ export function ViewingDesk() {
   if (furnished) params.set('furnished', 'true');
   if (keyword.trim()) params.set('q', keyword.trim());
   const listings = useQuery({
-    queryKey: ['viewing-listings', params.toString()],
+    queryKey: ['viewing-listings', params.toString()], enabled: rentOn,
     queryFn: () => apiFetch<{total: number; items: HomeItem[]}>(`/api/v1/homes/listings?${params}`),
   });
   const answer = useQuery({
@@ -141,10 +144,10 @@ export function ViewingDesk() {
         <h1>一句话找房，顺路看房</h1>
         <p>用中文说出你要的房子，马上从已采集的房源里挑出来；收藏后自动排看房路线、生成问房东的话术。</p>
       </div>
-      <div className="vw-mode" role="group" aria-label="租房方式">
+      {rentOn && <div className="vw-mode" role="group" aria-label="租房方式">
         <button type="button" className={mode === 'rent' ? 'on' : ''} onClick={() => setMode('rent')}>长租</button>
         <button type="button" className={mode === 'stay' ? 'on' : ''} onClick={() => setMode('stay')}>日租 · 选日期</button>
-      </div>
+      </div>}
       <form className="vw-search" onSubmit={e => { e.preventDefault(); if (mode === 'stay') askStay(); else ask(text); }}>
         <Search size={18} className="vw-search-icon"/>
         <input aria-label="问题" value={text} onChange={e => setText(e.target.value)} placeholder={mode === 'stay' ? '区域或要求，比如：孟沙 近地铁 每晚300以内' : '比如：吉隆坡两房2500以内近地铁'}/>
@@ -160,13 +163,13 @@ export function ViewingDesk() {
         </div>
       </div>}
       <div className="vw-examples">
-        {EXAMPLES.map(x => <button type="button" key={x} onClick={() => ask(x)}>{x}</button>)}
+        {(rentOn ? EXAMPLES : STAY_EXAMPLES).map(x => <button type="button" key={x} onClick={() => ask(x)}>{x}</button>)}
       </div>
-      <div className="vw-stats">
+      {rentOn && <div className="vw-stats">
         <div><b>{shownCount.toLocaleString('en-MY')}</b><span>{askQ ? '符合这句话' : '符合筛选'}</span></div>
         <div><b>{nearCount}</b><span>步行 10 分钟内</span></div>
         <div><b>{savedCount}</b><span>已收藏</span></div>
-      </div>
+      </div>}
     </section>
 
     <nav className="vw-tabs" aria-label="看房步骤">
@@ -204,7 +207,7 @@ export function ViewingDesk() {
             {watch.error && <span className="stays-error">{(watch.error as Error).message}</span>}
           </div>
         </>}
-      </div> : <div className="vw-toolbar">
+      </div> : rentOn ? <div className="vw-toolbar">
         <div className="vw-pills" role="group" aria-label="房数">
           {['', '1', '2', '3', '4'].map(n => <button type="button" key={n} className={bedrooms === n ? 'on' : ''} onClick={() => setBedrooms(n)}>{n === '' ? '不限房数' : n === '4' ? '4 房+' : `${n} 房`}</button>)}
         </div>
@@ -227,11 +230,13 @@ export function ViewingDesk() {
           <div className="field"><label htmlFor="vk">区域、楼盘或车站</label>
             <input id="vk" placeholder="例如 Bangsar、KLCC、蕉赖" value={keyword} onChange={e => setKeyword(e.target.value)}/></div>
         </div>}
-      </div>}
+      </div> : null}
 
       {listings.error && !askQ && <p className="stays-error">{(listings.error as Error).message}</p>}
       {r && r.parsed.deal === 'stay' && <StayResults items={r.items} nights={r.stay_dates ? nights(r.stay_dates.check_in, r.stay_dates.check_out) : null}/>}
-      {(!r || r.parsed.deal !== 'stay') && <div className={`vw-split ${mobileMap ? 'show-map' : ''}`}>
+      {!rentOn && !askQ && <Card><EmptyState title="选好入住和退房日期，点“找房”" detail="会从最近一次日租采集里挑出这几晚的整套房；还没查过的日期可以一键实时查价。"/></Card>}
+      {!rentOn && r && r.parsed.deal !== 'stay' && <Card><EmptyState title="月租暂时关闭了" detail="现在只显示日租。要看月租，到“设置 → 页面显示”里打开。"/></Card>}
+      {rentOn && (!r || r.parsed.deal !== 'stay') && <div className={`vw-split ${mobileMap ? 'show-map' : ''}`}>
         <div className="vw-results">
           <div className="vw-results-head">
             <b>{askQ ? '为你找到' : '地铁周边房源'}</b>
@@ -252,7 +257,7 @@ export function ViewingDesk() {
           </div>
         </aside>
       </div>}
-      {shown.length > 0 && <button type="button" className="vw-switch" onClick={() => { setMobileMap(!mobileMap); setTimeout(() => document.querySelector('.vw-split')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50); }}>
+      {rentOn && shown.length > 0 && <button type="button" className="vw-switch" onClick={() => { setMobileMap(!mobileMap); setTimeout(() => document.querySelector('.vw-split')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50); }}>
         {mobileMap ? <><List size={16}/> 看列表</> : <><MapIcon size={16}/> 看地图</>}
       </button>}
     </>}

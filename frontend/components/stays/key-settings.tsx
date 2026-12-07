@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {KeyRound, Lock, Send} from 'lucide-react';
+import {Eye, KeyRound, Lock, Send} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card} from '@/components/ui/primitives';
 
@@ -77,6 +77,7 @@ export function KeySettings() {
       </form>
       <p className="stays-hint">在 firecrawl.dev 的 API Keys 页面获取密钥。保存前会先向 Firecrawl 验证，不消耗额度。</p>
     </Card>
+    {status.data && <FeaturesCard firstTime={firstTime}/>}
     {status.data && <LoginCard firstTime={firstTime}/>}
     {status.data && <TelegramCard data={status.data} firstTime={firstTime}/>}
   </main>;
@@ -175,6 +176,38 @@ function LoginCard({firstTime}: {firstTime: boolean}) {
       {save.isSuccess && <p className="settings-ok">已保存。</p>}
       <div className="stays-form-row">
         <button className="btn" type="submit" disabled={!changed || !!error || (newPw !== '' && newPw !== confirm) || !authOk || save.isPending}>{save.isPending ? '保存中…' : '保存登录设置'}</button>
+      </div>
+    </form>}
+  </Card>;
+}
+
+/** Which parts of the site show. Hiding monthly rent keeps its data and collection running. */
+function FeaturesCard({firstTime}: {firstTime: boolean}) {
+  const qc = useQueryClient();
+  const cfg = useQuery({queryKey: ['features'], queryFn: () => apiFetch<{rent: boolean}>('/api/v1/admin/features')});
+  const [rent, setRent] = useState<boolean | null>(null);
+  const [admin, setAdmin] = useState('');
+  const on = rent ?? cfg.data?.rent ?? false;
+  const save = useMutation({
+    mutationFn: () => apiFetch<{rent: boolean}>('/api/v1/admin/features', {method: 'PUT', body: JSON.stringify({rent: on, admin_password: admin})}),
+    onSuccess: data => { qc.setQueryData(['features'], data); setRent(null); setAdmin(''); },
+  });
+  return <Card className="settings-card">
+    <div className="card-heading"><b><Eye size={14}/> 页面显示</b>
+      {cfg.data && <Badge tone={cfg.data.rent ? 'green' : 'amber'}>{cfg.data.rent ? '月租显示中' : '月租已隐藏'}</Badge>}</div>
+    {cfg.data && <form className="settings-form" onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+      <label className="login-switch">
+        <input type="checkbox" checked={on} onChange={e => setRent(e.target.checked)}/>
+        <span className="login-switch-track"><i/></span>
+        <span><b>显示月租（长租）</b><small>关闭时首页只显示日租，导航里也不显示“长租买房”。月租房源照常采集，打开后马上能用。</small></span>
+      </label>
+      {firstTime ? <p className="login-note">先在上面设置管理密码，才能保存。</p>
+        : <div className="field"><label htmlFor="fap">管理密码（保存设置需要）</label>
+            <input id="fap" type="password" autoComplete="current-password" value={admin} onChange={e => setAdmin(e.target.value)}/></div>}
+      {save.error && <p className="stays-error">{(save.error as Error).message}</p>}
+      {save.isSuccess && <p className="settings-ok">已保存。</p>}
+      <div className="stays-form-row">
+        <button className="btn" type="submit" disabled={on === cfg.data.rent || !admin || save.isPending}>{save.isPending ? '保存中…' : '保存'}</button>
       </div>
     </form>}
   </Card>;

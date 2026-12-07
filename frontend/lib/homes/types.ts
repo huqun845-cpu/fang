@@ -19,6 +19,7 @@ export type SweepInfo = {id: number; kind: 'full' | 'fresh'; started_at: string;
 export type HomeStats = {active: {city: string; deal: string; source: string; count: number}[]; last_sweep: SweepInfo | null; configured: boolean; config: {cities: string[]; deals: string[]; full_hours: number; fresh_minutes: number}};
 export type HomeAlert = {id: number; kind: 'new' | 'drop' | 'health'; old_price: number | null; new_price: number | null; note: string; name: string | null; url: string | null; source: string | null; created_at: string};
 
+export const STAY_EXAMPLES = ['吉隆坡日租两房 近地铁', '武吉免登日租三房每晚400以内', 'KLCC 日租一房 评分高', '孟沙日租两房每晚300'];
 export const EXAMPLES = ['吉隆坡两房2500以内近地铁', '八打灵 3房 3000到4000 公寓', '槟城买三房80万以内 捡漏', '吉隆坡拍卖房60万以内', '孟沙日租两房每晚300'];
 
 export function priceLabel(item: HomeItem, deal: AskParsed['deal']): string {

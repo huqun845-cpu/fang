@@ -11,6 +11,7 @@ import secrets
 import threading
 import time
 from pathlib import Path
+from typing import ClassVar
 
 from app.core.config import settings
 
@@ -141,6 +142,24 @@ class SecretStore:
         login = data.get("login") or {}
         who = f"{login.get('username') or DEFAULT_LOGIN_USER}:{login.get('hash', 'default')}"
         return hashlib.sha256(f"{data['session_secret']}:{who}".encode()).digest()
+
+    # ---- page features (what the site shows; data and collection carry on either way)
+
+    FEATURE_DEFAULTS: ClassVar[dict[str, bool]] = {"rent": False}   # the user hid monthly rentals on 2026-12-07
+
+    def features(self) -> dict:
+        saved = self._read().get("features") or {}
+        return {k: bool(saved.get(k, v)) for k, v in self.FEATURE_DEFAULTS.items()}
+
+    def set_features(self, **changes: bool | None) -> dict:
+        with self._lock:
+            data = self._read()
+            feats = data.setdefault("features", {})
+            for k, v in changes.items():
+                if k in self.FEATURE_DEFAULTS and v is not None:
+                    feats[k] = bool(v)
+            self._write(data)
+        return self.features()
 
     # ---- keys
 

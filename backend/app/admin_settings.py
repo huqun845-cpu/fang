@@ -171,3 +171,20 @@ def update_login(body: LoginUpdate, store: Store):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return store.login_config()
+
+
+class FeaturesUpdate(BaseModel):
+    admin_password: str = Field(default="", max_length=200)
+    rent: bool | None = None
+
+
+@router.get("/features")
+def features(store: Store):
+    """What the pages show. rent=false hides monthly rentals; listings keep being collected."""
+    return store.features()
+
+
+@router.put("/features")
+def update_features(body: FeaturesUpdate, store: Store):
+    _verify(store, body.admin_password)
+    return store.set_features(rent=body.rent)

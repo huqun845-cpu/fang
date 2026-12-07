@@ -86,3 +86,12 @@ def test_saved_key_used_by_stay_collection(admin):
     assert routes.make_caller() is None
     store.set_key("firecrawl", "fc-1234567890abcdef")
     assert routes.make_caller() is not None
+
+
+def test_monthly_rent_hidden_by_default_and_switchable(admin):
+    client, store = admin
+    store.set_admin_password("correct-horse")
+    assert client.get("/api/v1/admin/features").json() == {"rent": False}
+    assert client.put("/api/v1/admin/features", json={"rent": True, "admin_password": "wrong"}).status_code == 403
+    r = client.put("/api/v1/admin/features", json={"rent": True, "admin_password": "correct-horse"})
+    assert r.json() == {"rent": True} and client.get("/api/v1/admin/features").json() == {"rent": True}
