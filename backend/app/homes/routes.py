@@ -66,19 +66,40 @@ def make_sender():
     return configured_sender()
 
 
-def latest_stays() -> list:
+def latest_stays(check_in: str | None = None, check_out: str | None = None) -> list:
+    """Stays from the latest finished collection; with dates, only one that priced those dates."""
     from app.stays.routes import get_jobs
     jobs = get_jobs()
-    done = next((j for j in jobs.list(10) if j.status == "done"), None)
+    def fits(j) -> bool:
+        if j.status != "done":
+            return False
+        if not check_in:
+            return True
+        return j.query.check_in.isoformat() == check_in and check_out in {c.isoformat() for c in j.query.check_outs}
+    done = next((j for j in jobs.list(50) if fits(j)), None)
     return jobs.stays(done.id) if done else []
+
+
+def stay_job_running(check_in: str, check_out: str) -> str | None:
+    from app.stays.routes import get_jobs
+    for j in get_jobs().list(20):
+        if j.status == "running" and j.query.check_in.isoformat() == check_in and \
+                check_out in {c.isoformat() for c in j.query.check_outs}:
+            return j.id
+    return None
 
 
 @router.get("/ask")
 def ask(db: DB, q: str = Query(..., min_length=1, max_length=300),
-        limit: int = Query(20, ge=1, le=100)):
-    """One Chinese sentence in, an answer from our own database out."""
-    stays = latest_stays() if ask_mod.parse(q).deal == "stay" else None
-    return ask_mod.answer(db, q, stays, limit)
+        limit: int = Query(20, ge=1, le=100), drop: Annotated[list[str] | None, Query()] = None):
+    """One Chinese sentence in, an answer from our own database out. drop= removes understood conditions."""
+    p = ask_mod.parse(q)
+    stays = (latest_stays(p.check_in, p.check_out) if p.check_in else latest_stays()) if p.deal == "stay" else None
+    out = ask_mod.answer(db, q, stays, limit, drop)
+    if p.deal == "stay" and p.check_in:
+        out["stay_dates"] = {"check_in": p.check_in, "check_out": p.check_out, "have": bool(stays),
+                             "running_job": stay_job_running(p.check_in, p.check_out)}
+    return out
 
 
 @router.get("/homes/stations")

@@ -94,6 +94,11 @@ export const QUESTIONS: Question[] = [
   {id: 'access', zh: '访客进出要登记吗？有访客通行码或门禁卡吗？', en: 'How do visitors get in? Is there a visitor pass or access card?'},
   {id: 'bills', zh: '租金包含哪些费用（管理费、网络、水电）？', en: 'What does the rent include (maintenance fee, internet, utilities)?'},
   {id: 'parking', zh: '有车位吗？要另外付钱吗？', en: 'Is there a parking bay, and is it extra?'},
+  {id: 'linkway', zh: '去地铁站的有盖连廊或天桥全天开放吗？晚上几点关？', en: 'Is the covered walkway or bridge to the station open all day? When does it close at night?'},
+  {id: 'cash', zh: '押金可以付现金吗？会开收据吗？', en: 'Can the deposit be paid in cash, and will you give a receipt?'},
+  {id: 'card', zh: '门禁卡押金多少？退租时全额退还吗？', en: 'How much is the access card deposit, and is it fully refunded when I move out?'},
+  {id: 'video', zh: '可以发一段这套房的实拍视频吗？', en: 'Could you send a short video of this actual unit?'},
+  {id: 'pet', zh: '可以养宠物吗（猫或小狗）？', en: 'Are pets (a cat or a small dog) allowed?'},
   {id: 'viewing', zh: '我想线下看房，这几天什么时候方便？', en: 'I would like to view the unit in person. When is a good time in the next few days?'},
 ];
 export const DEFAULT_QUESTIONS = ['available', 'real', 'deposit', 'walk', 'viewing'];
@@ -141,4 +146,63 @@ export function suggestedQuestions(item: HomeItem): string[] {
   if (!item.photos?.length) ids.add('real');
   ids.add('access');
   return QUESTIONS.filter(q => ids.has(q.id)).map(q => q.id);
+}
+
+
+/** Money for a lease: what the rent adds up to, what comes back, and the cash needed on the first day. */
+export const ACCESS_CARD_DEPOSIT = 150;  // a typical KL access card deposit (RM), an estimate
+export function leaseCost(rent: number, months: number) {
+  const security = rent * 2, utility = Math.round(rent * 0.5), card = ACCESS_CARD_DEPOSIT;
+  const refundable = security + utility + card;
+  return {total: rent * months, security, utility, card, refundable, moveIn: refundable + rent};
+}
+
+/** A ready-to-send bilingual message asking for real photos or a video of the unit. */
+export function videoRequest(item: HomeItem): string {
+  return [`您好，我对您的房源 ${item.name} 很感兴趣。网上的照片不多，方便发几张实拍照片或一段实拍视频吗？谢谢！`, '',
+    `Hi, I am interested in your listing ${item.name}. Could you send a few real photos or a short video of the unit? Thank you!`,
+    item.url ? `\n${item.url}` : ''].join('\n').trim();
+}
+
+export const QUICK_NOTES = ['采光好', '安静', '水压弱', '噪音大', '信号差', '有霉味', '与照片不符', '楼下设施好', '房东好沟通'];
+export const SCAM_TIPS = ['看房前不要付任何定金或“预约费”', '押金和租金都要拿收据，签正式租约（Tenancy Agreement）',
+  '核对房东身份：看身份证和房产税单（Cukai Taitanah）上的名字是否一致', '价格明显低于同楼盘、催你马上转账的，多半是骗局'];
+
+/** The comparison's verdict: best overall, cheapest, nearest, and what to check before deciding. */
+export function verdict(items: {item: HomeItem; score: number | null}[]) {
+  if (!items.length) return null;
+  const by = <T,>(f: (x: {item: HomeItem; score: number | null}) => T, asc = true) =>
+    [...items].sort((a, b) => ((f(a) as number) - (f(b) as number)) * (asc ? 1 : -1))[0];
+  const cheapest = by(x => x.item.price ?? Infinity);
+  const nearest = by(x => x.item.station_m ?? Infinity);
+  const rank = (x: {item: HomeItem; score: number | null}) => {
+    const stars = x.score ?? 0;
+    const walk = x.item.walk_min ?? 20, price = x.item.price ?? 1e9;
+    const minPrice = cheapest.item.price ?? price;
+    return stars * 3 + Math.max(0, 10 - walk) / 2 + (minPrice / price) * 3 + (x.item.photos?.length ? 1 : 0) + (x.item.phone ? 0.5 : 0);
+  };
+  const best = by(rank, false);
+  const risks: string[] = [];
+  for (const {item} of items) {
+    const r: string[] = [];
+    if (!item.photos?.length) r.push('没有实拍图');
+    if (!item.phone) r.push('没有公开电话');
+    if (item.station_m == null) r.push('地铁距离未知');
+    if (!(item.features ?? []).includes('linkway') && item.station_m != null && item.station_m > 300) r.push('连廊待确认');
+    if (r.length) risks.push(`${item.name}：${r.join('、')}`);
+  }
+  return {best: best.item, cheapest: cheapest.item, nearest: nearest.item, risks};
+}
+
+/** Fields as rows and listings as columns, for a spreadsheet. */
+export function compareCsv(items: HomeItem[]): string {
+  const rows: [string, (i: HomeItem) => string | number | null | undefined][] = [
+    ['房源', i => i.name], ['来源', i => i.source], ['月租 RM', i => i.price], ['入住前约需 RM', i => i.price ? leaseCost(i.price, 12).moveIn : ''],
+    ['房', i => i.bedrooms], ['卫', i => i.bathrooms], ['面积 平方尺', i => i.size_sqft ? Math.round(i.size_sqft) : ''],
+    ['最近地铁站', i => i.station], ['距离 米', i => i.station_m], ['步行 分钟', i => i.walk_min], ['家具', i => i.furnishing],
+    ['特点', i => (i.features ?? []).join('; ')], ['电话', i => i.phone], ['实拍图', i => i.photos?.length ?? 0],
+    ['视频', i => i.videos?.length ?? 0], ['原帖', i => i.url],
+  ];
+  const cell = (v: unknown) => { const t = v == null ? '' : String(v); return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  return '\ufeff' + rows.map(([label, f]) => [label, ...items.map(f)].map(cell).join(',')).join('\n');
 }

@@ -53,6 +53,11 @@ export function ViewingDesk() {
   const [focus, setFocus] = useState<HomeItem | null>(null);
   const [mobileMap, setMobileMap] = useState(false);
   const [moreFilters, setMoreFilters] = useState(false);
+  const [drop, setDrop] = useState<string[]>([]);
+  const [mode, setMode] = useState<'rent' | 'stay'>('rent');
+  const [stayIn, setStayIn] = useState(() => isoDay(1));
+  const [stayOut, setStayOut] = useState(() => isoDay(3));
+  const [stayBeds, setStayBeds] = useState('2');
 
   const params = new URLSearchParams({city, deal, sort, limit: '60'});
   if (bedrooms) params.set('bedrooms', bedrooms);
@@ -67,14 +72,36 @@ export function ViewingDesk() {
     queryFn: () => apiFetch<{total: number; items: HomeItem[]}>(`/api/v1/homes/listings?${params}`),
   });
   const answer = useQuery({
-    queryKey: ['ask', askQ], enabled: !!askQ,
-    queryFn: () => apiFetch<AskResult>(`/api/v1/ask?${new URLSearchParams({q: askQ, limit: '60'})}`),
+    queryKey: ['ask', askQ, drop], enabled: !!askQ,
+    queryFn: () => {
+      const ps = new URLSearchParams({q: askQ, limit: '60'});
+      drop.forEach(d => ps.append('drop', d));
+      return apiFetch<AskResult>(`/api/v1/ask?${ps}`);
+    },
   });
+  const stayJob = useMutation({
+    mutationFn: (d: {check_in: string; check_out: string; bedrooms: number[]}) => apiFetch<{id: string}>('/api/v1/stays/jobs', {
+      method: 'POST', body: JSON.stringify({area: 'kuala-lumpur', check_in: d.check_in, check_outs: [d.check_out], bedrooms: d.bedrooms, max_calls: 60, agoda_max_pages: 5}),
+    }),
+  });
+  const runningId = answer.data?.stay_dates?.running_job ?? stayJob.data?.id ?? null;
+  const jobState = useQuery({
+    queryKey: ['stay-job', runningId], enabled: !!runningId && !answer.data?.stay_dates?.have,
+    queryFn: () => apiFetch<{status: string; progress: {calls: number; max_calls: number}; total: number; error: string}>(`/api/v1/stays/jobs/${runningId}`),
+    refetchInterval: q => (q.state.data?.status === 'running' || !q.state.data ? 4000 : false),
+  });
+  useEffect(() => {
+    if (jobState.data && jobState.data.status !== 'running') qc.invalidateQueries({queryKey: ['ask']});
+  }, [jobState.data?.status, qc]);
   const watch = useMutation({
     mutationFn: () => apiFetch('/api/v1/homes/watches', {method: 'POST', body: JSON.stringify({q: askQ})}),
     onSuccess: () => qc.invalidateQueries({queryKey: ['home-alerts']}),
   });
-  const ask = (value: string) => { const v = value.trim(); setText(v); setAskQ(v); setTab('list'); watch.reset(); };
+  const ask = (value: string) => { const v = value.trim(); setText(v); setAskQ(v); setDrop([]); setTab('list'); watch.reset(); stayJob.reset(); };
+  const askStay = () => {
+    const [, m1, d1] = stayIn.split('-').map(Number), [, m2, d2] = stayOut.split('-').map(Number);
+    ask(`${text.replace(/日租|\d{1,2}月\d{1,2}号到\d{1,2}月\d{1,2}号|\d房/g, '').trim() || '吉隆坡'} 日租 ${stayBeds}房 ${m1}月${d1}号到${m2}月${d2}号`);
+  };
   const r = askQ ? answer.data : undefined;
   const shownDeal: Deal = r && r.parsed.deal !== 'stay' ? r.parsed.deal : deal;
   const favs = useQuery({queryKey: ['favorites'], queryFn: () => apiFetch<Favorite[]>('/api/v1/homes/favorites')});
@@ -113,11 +140,21 @@ export function ViewingDesk() {
         <h1>一句话找房，顺路看房</h1>
         <p>用中文说出你要的房子，马上从已采集的房源里挑出来；收藏后自动排看房路线、生成问房东的话术。</p>
       </div>
-      <form className="vw-search" onSubmit={e => { e.preventDefault(); ask(text); }}>
+      <div className="vw-mode" role="group" aria-label="租房方式">
+        <button type="button" className={mode === 'rent' ? 'on' : ''} onClick={() => setMode('rent')}>长租</button>
+        <button type="button" className={mode === 'stay' ? 'on' : ''} onClick={() => setMode('stay')}>日租 · 选日期</button>
+      </div>
+      <form className="vw-search" onSubmit={e => { e.preventDefault(); if (mode === 'stay') askStay(); else ask(text); }}>
         <Search size={18} className="vw-search-icon"/>
-        <input aria-label="问题" value={text} onChange={e => setText(e.target.value)} placeholder="比如：吉隆坡两房2500以内近地铁"/>
+        <input aria-label="问题" value={text} onChange={e => setText(e.target.value)} placeholder={mode === 'stay' ? '区域或要求，比如：孟沙 近地铁 每晚300以内' : '比如：吉隆坡两房2500以内近地铁'}/>
         <button className="btn" type="submit">找房</button>
       </form>
+      {mode === 'stay' && <div className="vw-stay-dates">
+        <label><span>入住</span><input type="date" value={stayIn} min={isoDay(0)} onChange={e => { setStayIn(e.target.value); if (e.target.value >= stayOut) setStayOut(addDays(e.target.value, 1)); }}/></label>
+        <label><span>退房</span><input type="date" value={stayOut} min={addDays(stayIn, 1)} max={addDays(stayIn, 30)} onChange={e => setStayOut(e.target.value)}/></label>
+        <label><span>房数</span><select value={stayBeds} onChange={e => setStayBeds(e.target.value)}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 房</option>)}</select></label>
+        <b>{nights(stayIn, stayOut)} 晚</b>
+      </div>}
       <div className="vw-examples">
         {EXAMPLES.map(x => <button type="button" key={x} onClick={() => ask(x)}>{x}</button>)}
       </div>
@@ -139,8 +176,22 @@ export function ViewingDesk() {
         {answer.isFetching && <p className="stays-hint">查询中…</p>}
         {answer.error && <p className="stays-error">{(answer.error as Error).message}</p>}
         {r && <>
-          <div className="vw-answer-top"><Badge tone="blue">理解为</Badge> <b>{r.understood}</b> <span className="stays-hint">· {r.took_ms} 毫秒</span></div>
+          <div className="vw-answer-top"><Badge tone="blue">理解为</Badge>
+            {(r.tags ?? []).map(t => <span key={t.key} className={`vw-tag ${t.soft ? 'soft' : ''}`}>{t.label}<button type="button" aria-label={`去掉 ${t.label}`} onClick={() => setDrop([...drop, t.key])}><X size={11}/></button></span>)}
+            {!r.tags?.length && <b>{r.understood}</b>}
+            {drop.length > 0 && <button type="button" className="vw-tag-reset" onClick={() => setDrop([])}>恢复全部条件</button>}
+            <span className="stays-hint">· {r.took_ms} 毫秒</span></div>
           <p className="vw-answer-text">{r.answer}</p>
+          {r.stay_dates && !r.stay_dates.have && <div className="vw-stay-job">
+            {runningId && jobState.data?.status !== 'failed'
+              ? <span><b>正在实时查价</b>：Booking、Airbnb、Agoda，已查 {jobState.data?.progress.calls ?? 0}/{jobState.data?.progress.max_calls ?? 60} 次，完成后自动显示结果。</span>
+              : <>
+                <button type="button" className="btn" disabled={stayJob.isPending} onClick={() => stayJob.mutate({check_in: r.stay_dates!.check_in, check_out: r.stay_dates!.check_out, bedrooms: r.parsed.bedrooms ? [Math.min(r.parsed.bedrooms, 4)] : [2, 3]})}>
+                  {stayJob.isPending ? '启动中…' : '实时查价'}</button>
+                <span className="stays-hint">会查 Booking、Airbnb、Agoda 这几晚的整套房价格，几分钟出结果。每次约用 300 个 Firecrawl 额度（官方接口，自建版不支持），所以只在你点的时候查。</span>
+              </>}
+            {(stayJob.error || jobState.data?.error) && <span className="stays-error">{(stayJob.error as Error)?.message || jobState.data?.error}</span>}
+          </div>}
           <div className="vw-answer-actions">
             {r.parsed.deal !== 'stay' && <button className="btn btn-ghost" type="button" disabled={watch.isPending || watch.isSuccess} onClick={() => watch.mutate()}>
               <Bell size={14}/> {watch.isSuccess ? '已设提醒：有新房源或降价会推 Telegram' : '有新房源或降价时提醒我'}
@@ -254,6 +305,20 @@ function Badges({item, compact}: {item: HomeItem; compact?: boolean}) {
   </div>;
 }
 
+function isoDay(offset: number): string {
+  const d = new Date(Date.now() + 8 * 3600_000);  // Malaysia time
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+function addDays(iso: string, n: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function nights(a: string, b: string): number {
+  return Math.max(0, Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86_400_000));
+}
+
 function cardId(item: HomeItem): string {
   let h = 0;
   for (const c of item.url) h = (h * 31 + c.charCodeAt(0)) | 0;
@@ -275,6 +340,7 @@ function ListingCard({item, deal, saved, active, onSave, onOpen, onChat, onMap, 
       <MediaBadge videos={item.videos}/>
       <button type="button" className={`vw-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={e => { e.stopPropagation(); onSave(); }}><Heart size={17}/></button>
       <div className="vw-price-tag"><b>{rm(item.price)}</b>{deal === 'rent' ? <span> / 月</span> : null}</div>
+      {item.match && <span className={`vw-match ${item.match.pct >= 80 ? 'hi' : item.match.pct >= 50 ? 'mid' : 'lo'}`}>匹配 {item.match.pct}%</span>}
     </div>
     <div className="vw-card-body">
       <h3 onClick={onOpen}>{item.name || item.title}</h3>
@@ -286,7 +352,10 @@ function ListingCard({item, deal, saved, active, onSave, onOpen, onChat, onMap, 
         {item.size_sqft != null && <span><Ruler size={13}/> {Math.round(item.size_sqft)} 平方尺</span>}
         {item.furnishing && <span><Sofa size={13}/> {furnishingLabel(item.furnishing)}</span>}
       </div>
-      <Badges item={item} compact/>
+      {item.match ? <div className="vw-fit">
+        {item.match.met.slice(0, 3).map(x => <span key={x} className="ok">✓ {x}</span>)}
+        {item.match.risks.slice(0, 2).map(x => <span key={x} className="warn">! {x}</span>)}
+      </div> : <Badges item={item} compact/>}
       <div className="vw-card-actions">
         <button type="button" className="vw-icon-btn" onClick={onOpen}>详情</button>
         <button type="button" className="vw-icon-btn" onClick={onMap}><MapPin size={14}/> 地图</button>

@@ -64,6 +64,20 @@ def _features(source: str, text: str) -> list[str]:
         out.append("owner listing")
     if source == "Speedhome" or re.search(r"zero.?deposit|free deposit|no deposit", t):
         out.append("zero deposit")
+    out += extra_features(t)
+    return out
+
+
+def extra_features(t: str) -> list[str]:
+    """Pets, parking and a covered link to the station, when the text says so."""
+    out = []
+    if re.search(r"pet.?friendly|pets? allowed|pets? (are )?welcome|benarkan haiwan", t):
+        out.append("pet friendly")
+    if re.search(r"\b(\d\s*)?(car ?park|parking)( bay| lot)?s?\b(?! not| fee)", t) and not re.search(r"no parking", t):
+        out.append("parking")
+    if re.search(r"link ?bridge|link ?way|covered walkway|sheltered walkway|connected to (the )?(lrt|mrt|monorail|station)|"
+                 r"direct (access|link) to (the )?(lrt|mrt|station)", t):
+        out.append("linkway")
     return out
 
 

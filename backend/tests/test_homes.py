@@ -173,3 +173,26 @@ def test_stay_answer_warns_about_tourism_tax_and_selangor_fee():
     items, total, answer = ask.stays_answer(ask.parse("日租两房每晚300"), [pj], 5)
     assert total == 1 and items[0]["extra_fees"]["local_fee"] == 5
     assert "旅游税 RM10/晚" in answer and "雪兰莪可持续费 RM5/晚" in answer and "约 RM45" in answer
+
+
+def test_dates_wishes_and_dropping_conditions():
+    from datetime import date
+    today = date(2026, 12, 7)
+    p = ask.parse("吉隆坡日租两房12月20号到23号", today)
+    assert (p.deal, p.check_in, p.check_out, p.bedrooms, p.max_price) == ("stay", "2026-12-20", "2026-12-23", 2, None)
+    assert ask.parse("明天住2晚 两房", today).check_out == "2026-12-10"
+    assert ask.parse("1月3日到1月5日 KLCC 3房", today).check_in == "2027-01-03"
+    p = ask.parse("预算3000以内，KLCC或孟沙，免银行押金，能养狗 步行10分钟 租一年", today)
+    assert p.wants == ["pet", "nodeposit"] and p.walk_max == 10 and p.lease_months == 12 and "klcc" in p.keywords
+    assert {t["key"] for t in p.tags()} >= {"price", "want:pet", "walk", "lease", "kw:klcc"}
+    p.drop(["want:pet", "price", "kw:klcc"])
+    assert p.wants == ["nodeposit"] and p.max_price is None and "klcc" not in p.keywords
+
+
+def test_match_shows_what_fits_and_what_to_check():
+    p = ask.parse("吉隆坡两房2500以内近地铁 能养狗")
+    m = ask.match(p, {"price": 2300, "walk_min": 4, "station": "KLCC", "features": ["pet friendly"],
+                      "photos": ["x"], "phone": None})
+    assert m["pct"] == 100 and "能养宠物" in m["met"] and "没有公开电话" in m["risks"]
+    m = ask.match(p, {"price": 2300, "walk_min": None, "features": [], "photos": [], "phone": "+60123"})
+    assert m["pct"] < 50 and "能养宠物需问房东" in m["risks"] and "实拍未验证" in m["risks"]

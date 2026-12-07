@@ -41,6 +41,7 @@ class Detail:
     size_sqft: float | None = None
     phone: str | None = None
     videos: list[dict] = field(default_factory=list)  # {"kind": "youtube"|"tour"|"mp4", "url": ...}
+    features: list[str] = field(default_factory=list)  # pet friendly, parking, linkway from the page text
 
 
 def find_videos(html: str) -> list[dict]:
@@ -165,6 +166,8 @@ def parse_detail(html: str) -> Detail:
         d.furnishing = _furnishing(m.group(1)) if m else None
     d.phone = find_phone(html)
     d.videos = find_videos(html.replace("\\/", "/"))
+    from app.collector.parser import extra_features
+    d.features = extra_features(re.sub(r"<[^>]+>", " ", html[:400_000]).lower())
     if d.size_sqft is not None and not 80 < d.size_sqft < 100_000:
         d.size_sqft = None
     return d

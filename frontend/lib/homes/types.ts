@@ -1,3 +1,5 @@
+export type Match = {pct: number; met: string[]; risks: string[]};
+export type AskTag = {key: string; label: string; soft?: boolean};
 export type HomeVideo = {kind: 'youtube' | 'tour' | 'mp4'; url: string};
 export type HomeItem = {
   source: string; name: string; title?: string; area?: string; url: string;
@@ -7,10 +9,10 @@ export type HomeItem = {
   cheaper_than_pct?: number | null; price_pct_30d?: number | null;
   extra_fees?: {tourism_tax_foreigners: number; local_fee: number; local_fee_name: string};
   per_night?: number | null; auction_date?: string | null; auction_estimate?: string | null; furnishing?: string | null; station_m?: number | null; photos?: string[]; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
-  key?: string; phone?: string | null; videos?: HomeVideo[]; lat?: number | null; lon?: number | null; station_line?: string | null;
+  key?: string; phone?: string | null; videos?: HomeVideo[]; match?: Match; lat?: number | null; lon?: number | null; station_line?: string | null;
 };
 export type AskParsed = {deal: 'rent' | 'buy' | 'stay'; city: string; bedrooms: number | null; min_price: number | null; max_price: number | null};
-export type AskResult = {query: string; parsed: AskParsed; understood: string; answer: string; total: number; items: HomeItem[]; took_ms: number};
+export type AskResult = {query: string; parsed: AskParsed; understood: string; tags?: AskTag[]; stay_dates?: {check_in: string; check_out: string; have: boolean; running_job: string | null}; answer: string; total: number; items: HomeItem[]; took_ms: number};
 export type SweepInfo = {id: number; kind: 'full' | 'fresh'; started_at: string; finished_at: string | null; fetches: number; read: number; new: number; price_drops: number; sources: Record<string, {read: number; kept: number; errors: number; ai?: number}>; error: string};
 export type HomeStats = {active: {city: string; deal: string; source: string; count: number}[]; last_sweep: SweepInfo | null; configured: boolean; config: {cities: string[]; deals: string[]; full_hours: number; fresh_minutes: number}};
 export type HomeAlert = {id: number; kind: 'new' | 'drop' | 'health'; old_price: number | null; new_price: number | null; note: string; name: string | null; url: string | null; source: string | null; created_at: string};
