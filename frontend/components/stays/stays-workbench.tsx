@@ -2,7 +2,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, List, Map as MapIcon, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
 import {SmartBar} from './smart-bar';
@@ -58,6 +58,8 @@ export function StaysWorkbench() {
     check_out: '', bedrooms: [], max_station_m: 800, max_per_night: '', platform: [], cheapest_only: false, free_cancellation: false, no_prepayment: false, sort: 'best',
   });
 
+  const [collectOpen, setCollectOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const checkOuts = [checkOut1, checkOut2].filter(Boolean);
   const queryBody = {area: 'kuala-lumpur', check_in: checkIn, check_outs: checkOuts, bedrooms, platforms,
     max_calls: maxCalls, agoda_max_pages: 20};
@@ -74,6 +76,7 @@ export function StaysWorkbench() {
     if (!jobId && jobs.data?.length) setJobId(jobs.data[0].id);
   }, [jobId, jobs.data]);
   const job = jobs.data?.find(j => j.id === jobId);
+  const hasJobs = !!jobs.data?.length;
   useEffect(() => {
     if (job && !filters.check_out) setFilters(f => ({...f, check_out: job.query.check_outs[0] ?? ''}));
   }, [job, filters.check_out]);
@@ -81,7 +84,7 @@ export function StaysWorkbench() {
   const results = useQuery({
     queryKey: ['stays', jobId, job?.status, filters, page],
     queryFn: () => apiFetch<StaysPage>(`/api/v1/stays/jobs/${jobId}/stays?${filterParams(filters, {limit: PAGE, offset: page * PAGE})}`),
-    enabled: !!jobId && job?.status === 'done', retry: false,
+    enabled: !!jobId && job?.status === 'done', retry: false, placeholderData: keepPreviousData,
   });
 
   const favs = useStayFavs();
@@ -125,6 +128,9 @@ export function StaysWorkbench() {
     onSuccess: () => qc.invalidateQueries({queryKey: ['stay-schedules']}),
   });
 
+  const activeFilters = filters.bedrooms.length + filters.platform.length + (filters.max_station_m !== 800 ? 1 : 0) + (filters.max_per_night ? 1 : 0)
+    + (filters.cheapest_only ? 1 : 0) + (filters.free_cancellation ? 1 : 0) + (filters.no_prepayment ? 1 : 0) + (filters.near ? 1 : 0) + (filters.max_total ? 1 : 0);
+  const clearFilters = () => setF({bedrooms: [], platform: [], max_station_m: 100000, max_per_night: '', cheapest_only: false, free_cancellation: false, no_prepayment: false, near: null, max_total: ''});
   const setF = (patch: Partial<StayFilterState>) => { setFilters(f => ({...f, ...patch})); setPage(0); };
   const exportUrl = (kind: 'xlsx' | 'html') => `/api/backend/api/v1/stays/jobs/${jobId}/export.${kind}?${filterParams(filters)}`;
   const formError = !checkOuts.length ? '请选退房日期' : checkOuts.some(c => nightsBetween(checkIn, c) < 1) ? '退房日期要晚于入住日期'
@@ -139,7 +145,12 @@ export function StaysWorkbench() {
       <Link className="btn btn-ghost" href="/stays/settings">设置 · 密钥</Link>
     </div>
 
-    <Card className="stays-form">
+    {hasJobs && !collectOpen && <div className="st-collect-bar">
+      <span>想查别的日期或平台？<small className="stays-hint">新采集会去三个平台实时查价，要花 Firecrawl 额度{auto.data?.remaining_credits != null ? `（现在剩 ${auto.data.remaining_credits.toLocaleString('en-MY')}）` : ''}。已有结果直接在下面筛选，不花钱。</small></span>
+      <button type="button" className="btn btn-ghost" onClick={() => setCollectOpen(true)}><Repeat size={13}/> 新采集</button>
+    </div>}
+    {(!hasJobs || collectOpen) && <Card className="stays-form">
+      {hasJobs && <button type="button" className="st-collect-close stays-link-btn" onClick={() => setCollectOpen(false)}>收起</button>}
       <form onSubmit={e => { e.preventDefault(); if (!formError) start.mutate(); }}>
         <div className="stays-form-grid">
           <div className="field"><label htmlFor="ci">入住</label><input id="ci" type="date" value={checkIn} min={isoDay(0)} onChange={e => setCheckIn(e.target.value)}/><small className="stays-hint">{weekday(checkIn)}</small></div>
@@ -168,18 +179,19 @@ export function StaysWorkbench() {
         </div>
         {(formError || start.error) && <p className="stays-error">{formError || (start.error as Error).message}{(start.error as {status?: number} | null)?.status === 503 && <> · <Link href="/stays/settings">先填 Firecrawl 密钥</Link></>}</p>}
       </form>
-    </Card>
+    </Card>}
 
     <div className="stays-columns">
       <section>
         <SmartBar job={job} jobs={jobs.data ?? []} filters={filters} setF={setF} zh={titles.zh}
-          onDates={(ci, co) => { setCheckIn(ci); setCheckOut1(co); setCheckOut2(''); window.scrollTo({top: 0, behavior: 'smooth'}); }}
+          onDates={(ci, co) => { setCheckIn(ci); setCheckOut1(co); setCheckOut2(''); setCollectOpen(true); window.scrollTo({top: 0, behavior: 'smooth'}); }}
           onSwitchJob={(id, co) => { setJobId(id); setFilters(f => ({...f, check_out: co})); setPage(0); }}
           estimate={(ci, co) => estimateCalls({check_outs: [co], bedrooms, platforms, agoda_max_pages: 20})}
           onOpen={st => job && setOpen({stay: st, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>
         {job ? <JobPanel job={job}/> : null}
         {job?.status === 'done' && <>
-          <div className="results-toolbar stays-filters">
+          <button type="button" className="st-filter-toggle chip" onClick={() => setFiltersOpen(!filtersOpen)}>{filtersOpen ? '收起筛选' : `筛选和排序${activeFilters ? `（已选 ${activeFilters} 项）` : ''}`}</button>
+          <div className={`results-toolbar stays-filters ${filtersOpen ? 'open' : ''}`}>
             <select aria-label="退房日" value={filters.check_out} onChange={e => setF({check_out: e.target.value})}>
               {job.query.check_outs.map(c => <option key={c} value={c}>{c.slice(5)} 退房（{nightsBetween(job.query.check_in, c)} 晚）</option>)}
             </select>
@@ -195,7 +207,7 @@ export function StaysWorkbench() {
               <option value="best">综合推荐（价格 + 地铁 + 评分）</option><option value="price">最便宜优先</option><option value="value">性价比最高</option>
               <option value="distance">离车站最近</option><option value="rating">评分最高</option>
             </select>
-            <label className="deep-toggle"><input type="checkbox" checked={filters.cheapest_only} onChange={e => setF({cheapest_only: e.target.checked})}/> 同楼只看最便宜</label>
+            <button type="button" className={`chip ${filters.cheapest_only ? 'chip-on' : ''}`} onClick={() => setF({cheapest_only: !filters.cheapest_only})}>同楼只看最便宜</button>
             <button type="button" className={`chip ${filters.free_cancellation ? 'chip-on' : ''}`} onClick={() => setF({free_cancellation: !filters.free_cancellation})}>可免费取消</button>
             <button type="button" className={`chip ${filters.no_prepayment ? 'chip-on' : ''}`} onClick={() => setF({no_prepayment: !filters.no_prepayment})}>无需预付</button>
             {filters.near && <button type="button" className="chip chip-on" title="点一下取消" onClick={() => setF({near: null})}>{filters.near.name} 附近 ×</button>}
@@ -204,7 +216,7 @@ export function StaysWorkbench() {
             <a className="btn btn-ghost" href={exportUrl('xlsx')}><Download size={13}/> Excel</a>
             <a className="btn btn-ghost" href={exportUrl('html')}><Download size={13}/> 带照片网页</a>
           </div>
-          <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合` : '加载中…'} · 价格为马币，含各平台标示的税费 · 标题{titles.ai ? '已由 AI 翻译成中文' : '按房源信息生成中文（在设置里填 AI 密钥可翻译原标题）'}，点房源看详情{filters.sort === 'best' ? ' · 综合推荐：评分低于 7 分或评价少于 5 条的排在后面' : ''}</p>
+          <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合${results.isFetching ? '（更新中…）' : ''}` : '加载中…'} · 价格为马币，含各平台标示的税费 · 标题{titles.ai ? '已由 AI 翻译成中文' : '按房源信息生成中文（在设置里填 AI 密钥可翻译原标题）'}，点房源看详情{filters.sort === 'best' ? ' · 综合推荐：评分低于 7 分或评价少于 5 条的排在后面' : ''}</p>
           {watch.isSuccess && <p className="settings-ok">已开始监控这组条件。每 24 小时重新采集一次价格，降价和新房源会推送到 Telegram（需先在设置里接好）。</p>}
           {watch.error && <p className="stays-error">{(watch.error as Error).message}</p>}
           <div className="st-viewtoggle">
@@ -220,7 +232,11 @@ export function StaysWorkbench() {
               zh={titles.zh[s.name]} saved={favs.has(s)} onSave={() => favs.toggle(s, job.id, filters.check_out || job.query.check_outs[0])}
               onOpen={() => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>)}
           </div>}
-          {results.data && !results.data.items.length && <EmptyState title="没有符合条件的房源" detail="试试放宽步行距离、多选几个房数，或提高价格上限。"/>}
+          {results.isLoading && <div className="stays-grid">{[0, 1, 2, 3, 4, 5].map(k => <div key={k} className="card stays-card st-skeleton"><div className="stays-photo"/><div className="stays-body"><i/><i/><i className="short"/></div></div>)}</div>}
+          {results.isError && !results.data && <div className="st-empty"><b>结果没加载出来</b><span>{(results.error as Error).message || '服务器暂时没响应'}。</span><button type="button" className="btn btn-ghost" onClick={() => results.refetch()}>重试</button></div>}
+          {results.data && !results.data.items.length && <div className="st-empty"><b>没有符合条件的房源</b>
+            <span>这次采集共 {job.total} 套。{activeFilters ? `你现在选了 ${activeFilters} 个条件，` : ''}试试放宽步行距离、多选几个房数，或提高价格上限。</span>
+            {activeFilters > 0 && <button type="button" className="btn btn-ghost" onClick={clearFilters}>清除所有筛选</button>}</div>}
           {results.data && results.data.total > PAGE && <div className="stays-pager">
             <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
             <span>第 {page + 1} / {Math.ceil(results.data.total / PAGE)} 页</span>
@@ -232,6 +248,7 @@ export function StaysWorkbench() {
 
       <aside className="stays-side">
         {job?.status === 'done' && <DetailCard jobId={job.id} onDone={() => detailMap.refetch()}/>}
+        <div id="st-favs"/>
         <FavsCard favs={favs.favs} zh={titles.zh} onOpen={f => setOpen({stay: f.stay, checkIn: f.checkIn, checkOut: f.checkOut})} onRemove={favs.remove} onUpdate={favs.update}/>
         <Card>
           <div className="card-heading"><b>采集记录</b><span>保存在服务器</span></div>
@@ -270,6 +287,11 @@ export function StaysWorkbench() {
         </Card>
       </aside>
     </div>
+    {job?.status === 'done' && <nav className="st-mobilebar" aria-label="快捷操作">
+      <button type="button" onClick={() => document.getElementById('st-favs')?.scrollIntoView({behavior: 'smooth'})}><Heart size={16}/> 收藏 {favs.favs.filter(f => f.status !== 'out').length}</button>
+      <button type="button" onClick={() => { setView(view === 'map' ? 'list' : 'map'); document.querySelector('.st-viewtoggle')?.scrollIntoView({behavior: 'smooth'}); }}>{view === 'map' ? <><List size={16}/> 列表</> : <><MapIcon size={16}/> 地图</>}</button>
+      <button type="button" onClick={() => document.querySelector('.st-smart')?.scrollIntoView({behavior: 'smooth'})}><MessageCircle size={16}/> 说一句</button>
+    </nav>}
     {open && <StayDrawer stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
       detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
   </main>;
@@ -426,7 +448,8 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median
   const photo = safeUrl(s.photos[i]);
   return <Card className="stays-card">
     <div className="stays-photo">
-      {photo ? <img src={photo} alt="" loading="lazy" referrerPolicy="no-referrer" onClick={onOpen}/> : <span onClick={onOpen}>暂无照片</span>}
+      <span onClick={onOpen}>{photo ? '照片加载失败' : '暂无照片'}</span>
+      {photo && <img key={photo} src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onClick={onOpen} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
       <button type="button" className={`st-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={onSave}><Heart size={16} fill={saved ? 'currentColor' : 'none'}/></button>
       <span className={`stays-platform ${s.platform}`}>{platformLabel(s.platform)}</span>
       {s.photos.length > 1 && <>

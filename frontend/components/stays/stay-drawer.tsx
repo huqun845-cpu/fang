@@ -54,7 +54,8 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
     <aside className="vw-drawer st-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
       <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
       <div className="st-gallery">
-        {photos.length ? <img src={photos[i]} alt="" referrerPolicy="no-referrer" onClick={() => setFull(true)}/> : <div className="st-gallery-none">暂无照片</div>}
+        <div className="st-gallery-none">{photos.length ? '照片加载失败' : '暂无照片'}</div>
+        {photos.length > 0 && <img key={photos[i]} src={photos[i]} alt="" referrerPolicy="no-referrer" onClick={() => setFull(true)} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
         {photos.length > 0 && <button type="button" className="st-full-btn" onClick={() => setFull(true)}><Maximize2 size={13}/> 全屏看图</button>}
         {photos.length > 1 && <>
           <button type="button" aria-label="上一张" className="stays-nav left" onClick={() => setI((i + photos.length - 1) % photos.length)}><ChevronLeft size={18}/></button>
