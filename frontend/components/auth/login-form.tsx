@@ -12,7 +12,7 @@ const FEATURES = [
 
 /** Only same-site paths, so a crafted link cannot bounce a signed-in visitor to another site. */
 function safeNext(raw: string | null) {
-  return raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/login') ? raw : '/viewing';
+  return raw && raw.startsWith('/') && !raw.startsWith('//') && !raw.startsWith('/login') ? raw : '/stays';
 }
 
 export function LoginForm() {
