@@ -63,6 +63,7 @@ class Parsed:
     auction: bool = False         # bank auction (lelong) only
     max_station_m: int | None = None  # measured walk to a station, from the viewing page
     with_photos: bool = False
+    with_videos: bool = False
 
     def describe(self) -> str:
         bits = [CITY_ZH.get(self.city) or (CITIES[self.city].name if self.city in CITIES else self.city),
@@ -191,7 +192,7 @@ def listing_dict(r: HomeListing, median: float | None, others: int) -> dict:
             "photo": (r.photos or [None])[0], "photos": r.photos or [], "furnishing": r.furnishing,
             "lat": r.lat, "lon": r.lon, "station": r.station, "station_line": r.station_line,
             "station_m": r.station_m, "walk_min": walk_minutes(r.station_m) if r.station else None,
-            "phone": r.phone, "key": r.key}
+            "phone": r.phone, "key": r.key, "videos": r.videos or []}
 
 
 def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], int]:
@@ -216,6 +217,8 @@ def search_homes(db: Session, p: Parsed, limit: int = 20) -> tuple[list[dict], i
         rows = [r for r in rows if r.station and r.station_m is not None and r.station_m <= p.max_station_m]
     if p.with_photos:
         rows = [r for r in rows if r.photos]
+    if p.with_videos:
+        rows = [r for r in rows if r.videos]
     if p.furnished:
         rows = [r for r in rows if r.furnishing == "fully furnished"
                 or (r.furnishing is None and "fully furnished" in (r.features or []))]

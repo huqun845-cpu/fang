@@ -4,14 +4,14 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   BedDouble, Car, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Footprints, Heart, ImageOff,
   Bell, Images, List, Map as MapIcon, MapPin, MessageCircle, Navigation, Phone, Route, Ruler, Search, Sofa,
-  SlidersHorizontal, Sparkles, Star, Train, X,
+  SlidersHorizontal, Sparkles, Star, Train, Video, View, X,
 } from 'lucide-react';
 import {AlertsCard, CollectionCard, StayAnswerCards} from '@/components/homes/ask-box';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {featureLabel, furnishingLabel} from '@/lib/i18n';
 import {CITY_OPTIONS} from '@/lib/search/criteria';
-import {EXAMPLES, safeUrl, type AskResult, type HomeItem} from '@/lib/homes/types';
+import {EXAMPLES, safeUrl, type AskResult, type HomeItem, type HomeVideo} from '@/lib/homes/types';
 import {
   CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
   moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
@@ -38,6 +38,7 @@ export function ViewingDesk() {
   const [maxPrice, setMaxPrice] = useState('');
   const [station, setStation] = useState(800);
   const [photos, setPhotos] = useState(true);
+  const [videos, setVideos] = useState(false);
   const [furnished, setFurnished] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [sort, setSort] = useState('distance');
@@ -55,6 +56,7 @@ export function ViewingDesk() {
   if (maxPrice.replace(/\D/g, '')) params.set('max_price', maxPrice.replace(/\D/g, ''));
   if (station < 5000) params.set('max_station_m', String(station));
   if (photos) params.set('photos', 'true');
+  if (videos) params.set('videos', 'true');
   if (furnished) params.set('furnished', 'true');
   if (keyword.trim()) params.set('q', keyword.trim());
   const listings = useQuery({
@@ -153,6 +155,7 @@ export function ViewingDesk() {
         </div>
         <label className="vw-input"><span>RM</span><input inputMode="numeric" aria-label="最高价" placeholder="最高价" value={maxPrice} onChange={e => setMaxPrice(e.target.value)}/></label>
         <button type="button" className={`vw-toggle ${photos ? 'on' : ''}`} onClick={() => setPhotos(!photos)}><Images size={14}/> 有实拍图</button>
+        <button type="button" className={`vw-toggle ${videos ? 'on' : ''}`} onClick={() => setVideos(!videos)}><Video size={14}/> 有视频</button>
         <button type="button" className={`vw-toggle ${furnished ? 'on' : ''}`} onClick={() => setFurnished(!furnished)}><Sofa size={14}/> 全家具</button>
         <button type="button" className={`vw-toggle ${moreFilters ? 'on' : ''}`} onClick={() => setMoreFilters(!moreFilters)}><SlidersHorizontal size={14}/> 更多</button>
         <select className="vw-sort" aria-label="排序" value={sort} onChange={e => setSort(e.target.value)}>
@@ -257,6 +260,7 @@ function ListingCard({item, deal, saved, active, onSave, onOpen, onChat, onMap, 
     <div className="vw-photo-wrap" onClick={onOpen}>
       <Gallery photos={photos}/>
       <span className="vw-source">{item.source}</span>
+      <MediaBadge videos={item.videos}/>
       <button type="button" className={`vw-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={e => { e.stopPropagation(); onSave(); }}><Heart size={17}/></button>
       <div className="vw-price-tag"><b>{rm(item.price)}</b>{deal === 'rent' ? <span> / 月</span> : null}</div>
     </div>
@@ -278,6 +282,41 @@ function ListingCard({item, deal, saved, active, onSave, onOpen, onChat, onMap, 
       </div>
     </div>
   </article>;
+}
+
+function MediaBadge({videos}: {videos?: HomeVideo[]}) {
+  if (!videos?.length) return null;
+  const tour = videos.some(v => v.kind === 'tour');
+  const clip = videos.some(v => v.kind !== 'tour');
+  return <span className="vw-media-badge">
+    {clip && <><Video size={12}/> 视频</>}{clip && tour && ' · '}{tour && <><View size={12}/> 360° 看房</>}
+  </span>;
+}
+
+function videoSrc(v: HomeVideo): string | undefined {
+  const u = safeUrl(v.url);
+  if (!u) return undefined;
+  if (v.kind === 'youtube') return /^https:\/\/www\.youtube-nocookie\.com\/embed\/[\w-]{11}$/.test(u) ? u : undefined;
+  return u;
+}
+
+function Media({item}: {item: HomeItem}) {
+  const vids = (item.videos ?? []).filter(v => videoSrc(v));
+  const [tab, setTab] = useState<number>(-1);  // -1 = photos
+  const v = tab >= 0 ? vids[tab] : null;
+  return <div className="vw-media">
+    {v ? <div className="vw-video">
+      {v.kind === 'mp4'
+        ? <video src={videoSrc(v)} controls playsInline preload="metadata"/>
+        : <iframe src={videoSrc(v)} title={v.kind === 'tour' ? '360° 看房' : '房源视频'} allow="fullscreen; xr-spatial-tracking; accelerometer; gyroscope; autoplay" allowFullScreen loading="lazy" referrerPolicy="strict-origin-when-cross-origin"/>}
+    </div> : <Gallery photos={item.photos ?? []} height={300}/>}
+    {vids.length > 0 && <div className="vw-media-tabs">
+      <button type="button" className={tab < 0 ? 'on' : ''} onClick={() => setTab(-1)}><Images size={13}/> 实拍图 {item.photos?.length ?? 0}</button>
+      {vids.map((x, i) => <button type="button" key={x.url} className={tab === i ? 'on' : ''} onClick={() => setTab(i)}>
+        {x.kind === 'tour' ? <><View size={13}/> 360° 看房</> : <><Video size={13}/> 视频{vids.filter(y => y.kind !== 'tour').length > 1 ? ` ${i + 1}` : ''}</>}
+      </button>)}
+    </div>}
+  </div>;
 }
 
 function SideMap({item, deal, saved, onSave, onOpen, onChat}: {item: HomeItem; deal: Deal; saved: boolean; onSave: () => void; onOpen: () => void; onChat: () => void}) {
@@ -315,7 +354,7 @@ function DetailDrawer({item, deal, saved, onClose, onSave, onChat, onMap}: {item
   return <div className="vw-overlay" onClick={onClose}>
     <aside className="vw-drawer" role="dialog" aria-label="房源详情" onClick={e => e.stopPropagation()}>
       <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
-      <Gallery photos={item.photos ?? []} height={300}/>
+      <Media item={item}/>
       <div className="vw-drawer-body">
         <span className="stays-hint">{item.source} · 挂了 {item.days_listed ?? '?'} 天{item.price_cuts ? ` · 降过 ${item.price_cuts} 次价` : ''}</span>
         <h2>{item.name || item.title}</h2>

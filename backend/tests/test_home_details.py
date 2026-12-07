@@ -83,3 +83,44 @@ def test_far_listing_gets_no_station(session_factory):
         locate(db)
         rec = db.get(HomeListing, "pen")
         assert rec.station is None and rec.station_m > 3000  # Butterworth is across the water
+
+
+def test_videos_and_tours_on_listing_page():
+    from app.homes.detail import find_videos
+    html = ('<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ?rel=0"></iframe>'
+            '<a href="https://youtu.be/dQw4w9WgXcQ">same video</a>'
+            '{"virtualTour":"https:\\/\\/my.matterport.com\\/show\\/?m=AbC123xyz"}'
+            '<video src="https://cdn.example.com/listing/clip-1.mp4"></video>')
+    d = parse_detail(html)
+    assert d.videos == [
+        {"kind": "youtube", "url": "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"},
+        {"kind": "tour", "url": "https://my.matterport.com/show/?m=AbC123xyz"},
+        {"kind": "mp4", "url": "https://cdn.example.com/listing/clip-1.mp4"},
+    ]
+    assert find_videos(PG_PAGE) == []
+
+
+def test_self_hosted_firecrawl_rereads_pages_for_videos(session_factory, monkeypatch):
+    from app.core import config
+    from app.homes.sweep import enrich
+
+    async def fetch(url: str) -> str:
+        if "page=" in url or "o=" in url:
+            return ""
+        return PROPERTYGURU if "propertyguru" in url else ""
+
+    async def fetch_html(url: str) -> str:
+        return PG_PAGE + '<iframe src="https://www.youtube.com/embed/dQw4w9WgXcQ"></iframe>'
+
+    asyncio.run(run_sweep(session_factory, fetch, cities=["kl"], deals=["rent"]))
+    with session_factory() as db:  # read once before videos were collected
+        for rec in db.query(HomeListing):
+            rec.detail_at, rec.videos = rec.first_seen, None
+        db.commit()
+    paid = asyncio.run(enrich(session_factory, fetch_html, [], 10, recheck=False))
+    assert paid["tried"] == 0  # with paid credits, pages already read are not read again
+    monkeypatch.setattr(config.settings, "firecrawl_scrape_url", "http://firecrawl:3002/v2/scrape")
+    free = asyncio.run(enrich(session_factory, fetch_html, [], 10))
+    assert free["ok"] >= 1
+    with session_factory() as db:
+        assert any(r.videos for r in db.query(HomeListing))

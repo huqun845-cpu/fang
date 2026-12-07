@@ -17,6 +17,12 @@ _PHOTO = re.compile(r'https://(?:my\d?-cdn\.pgimgs\.com/listing/[^"\s)]+?\.jpg|i
                     r'cdn\.rnudah\.com/images/[^"\s)]+?\.jpg)')
 _FURNISH = re.compile(r"\b(fully furnished|partially furnished|partly furnished|semi furnished|unfurnished)\b", re.IGNORECASE)
 MAX_PHOTOS = 12
+MAX_VIDEOS = 4
+# Walk-through videos and 360° tours that listing pages link or embed
+_YOUTUBE = re.compile(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})")
+_TOUR = re.compile(r'https://(?:my\.matterport\.com/show/?\?m=[A-Za-z0-9]+|kuula\.co/share/[A-Za-z0-9/]+|'
+                   r'(?:www\.)?(?:tourmkr|panoee|cloudpano)\.com/[^"\s<>\\]+)', re.IGNORECASE)
+_MP4 = re.compile(r'https://[^"\s<>\\]+?\.mp4', re.IGNORECASE)
 # A Malaysian mobile number: 01x-xxx xxxx or +60 1x-xxx xxxx. Landlines are left out, because on
 # listing pages they are almost always an agency switchboard rather than the person to message.
 _MOBILE = r"(?:\+?6?0[\s-]?)1[0-9][\s-]?\d{3,4}[\s-]?\d{4}"
@@ -34,6 +40,28 @@ class Detail:
     furnishing: str | None = None
     size_sqft: float | None = None
     phone: str | None = None
+    videos: list[dict] = field(default_factory=list)  # {"kind": "youtube"|"tour"|"mp4", "url": ...}
+
+
+def find_videos(html: str) -> list[dict]:
+    """YouTube walk-throughs, 360° tours (Matterport, Kuula…) and plain MP4 clips on the page."""
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    def add(kind: str, url: str) -> None:
+        url = unescape(url).replace("\\/", "/")
+        if url not in seen and len(out) < MAX_VIDEOS and len(url) < 500:
+            seen.add(url)
+            out.append({"kind": kind, "url": url})
+
+    for vid in _YOUTUBE.findall(html):
+        add("youtube", f"https://www.youtube-nocookie.com/embed/{vid}")
+    for url in _TOUR.findall(html):
+        add("tour", url)
+    for url in _MP4.findall(html):
+        if not re.search(r"/agent/|logo|banner|/ads?/", url, re.IGNORECASE):
+            add("mp4", url)
+    return out
 
 
 def normalize_phone(raw: str) -> str | None:
@@ -136,6 +164,7 @@ def parse_detail(html: str) -> Detail:
         m = _FURNISH.search(re.sub(r"<[^>]+>", " ", html[:400_000]))
         d.furnishing = _furnishing(m.group(1)) if m else None
     d.phone = find_phone(html)
+    d.videos = find_videos(html.replace("\\/", "/"))
     if d.size_sqft is not None and not 80 < d.size_sqft < 100_000:
         d.size_sqft = None
     return d

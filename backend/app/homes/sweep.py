@@ -363,20 +363,26 @@ async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, row: di
 
 
 async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: list[str],
-                 limit: int, concurrency: int = 5) -> dict:
+                 limit: int, concurrency: int = 5, recheck: bool | None = None) -> dict:
     """Read listing pages for coordinates, photos, furnishing and phone: new listings first.
 
     Each page is saved as soon as it is read, so one bad page or a stop halfway keeps the rest.
     Returns how many pages were tried, saved and failed.
     """
+    from app.core.config import free_fetches
     from app.homes.detail import parse_detail
 
+    recheck = free_fetches() if recheck is None else recheck
     with session_factory() as db:
         keys = list(dict.fromkeys(prefer))[:limit]
         if len(keys) < limit:
             keys += [k for k in db.scalars(
                 select(HomeListing.key).where(HomeListing.active.is_(True),
                                               HomeListing.detail_at.is_(None))
+                .order_by(HomeListing.first_seen.desc()).limit(limit * 2)) if k not in keys]
+        if len(keys) < limit and recheck:  # pages read before videos were collected, when reading is free
+            keys += [k for k in db.scalars(
+                select(HomeListing.key).where(HomeListing.active.is_(True), HomeListing.videos.is_(None))
                 .order_by(HomeListing.first_seen.desc()).limit(limit * 2)) if k not in keys]
         keys = keys[:limit]
         urls = {k: u for k, u in db.execute(select(HomeListing.key, HomeListing.url)
@@ -395,6 +401,7 @@ async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: l
             rec.photos = d.photos or rec.photos
             rec.furnishing = d.furnishing or rec.furnishing
             rec.phone = d.phone or rec.phone
+            rec.videos = d.videos or (rec.videos or [])
             if d.size_sqft and not rec.size_sqft:
                 rec.size_sqft = d.size_sqft
                 rec.psf = round(rec.price / d.size_sqft, 2)

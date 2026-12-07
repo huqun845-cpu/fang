@@ -40,7 +40,8 @@ class HomeListing(Base):
     station: Mapped[str | None] = mapped_column(String(120))
     station_line: Mapped[str | None] = mapped_column(String(40))
     station_m: Mapped[int | None] = mapped_column(Integer)
-    phone: Mapped[str | None] = mapped_column(String(20))  # advertiser's number, when the page shows one
+    phone: Mapped[str | None] = mapped_column(String(20))
+    videos: Mapped[list | None] = mapped_column(JSON)  # None = page not read since videos were added  # advertiser's number, when the page shows one
     detail_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now_utc, index=True)

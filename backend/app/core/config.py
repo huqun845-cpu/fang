@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     homes_max_fetches: int = 300
     homes_max_ai_pages: int = 20  # pages read by AI when a site's parser finds nothing (~5 credits each)
     homes_concurrency: int = 3  # pages fetched at once; Firecrawl queues or answers 429 past its plan's limit
+    homes_max_details_free: int = 2000  # with a self-hosted Firecrawl reading pages costs nothing
     homes_max_details: int = 150  # listing pages read per sweep for coordinates and photos
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
@@ -33,3 +34,9 @@ class Settings(BaseSettings):
         return [x.strip() for x in self.cors_origins.split(",") if x.strip()]
 
 settings = Settings()
+
+
+def free_fetches() -> bool:
+    """True when pages are read through a self-hosted Firecrawl, so reading more costs no credits."""
+    url = (settings.firecrawl_scrape_url or "").strip()
+    return bool(url) and "api.firecrawl.dev" not in url

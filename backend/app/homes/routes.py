@@ -16,7 +16,7 @@ from app.collector.service import (
     firecrawl_fetcher,
 )
 from app.collector.sites import CITIES
-from app.core.config import settings
+from app.core.config import free_fetches, settings
 from app.core.secrets import firecrawl_key
 from app.db import SessionLocal, get_db
 from app.homes import ask as ask_mod
@@ -35,7 +35,8 @@ def sweep_config() -> dict:
             "deals": [d for d in split(settings.homes_deals) if d in ("rent", "buy")],
             "full_hours": settings.homes_full_hours, "fresh_minutes": settings.homes_fresh_minutes,
             "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches,
-            "max_details": settings.homes_max_details, "max_ai_pages": settings.homes_max_ai_pages,
+            "max_details": settings.homes_max_details_free if free_fetches() else settings.homes_max_details,
+            "max_ai_pages": settings.homes_max_ai_pages,
             "concurrency": settings.homes_concurrency}
 
 
@@ -84,7 +85,7 @@ def ask(db: DB, q: str = Query(..., min_length=1, max_length=300),
 def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pattern="^(rent|buy)$"),
              bedrooms: int | None = None, min_price: int | None = None, max_price: int | None = None,
              sort: str = Query("price", pattern="^(price|deal|newest|cuts|distance)$"),
-             max_station_m: int | None = Query(None, ge=50, le=5000), photos: bool = False,
+             max_station_m: int | None = Query(None, ge=50, le=5000), photos: bool = False, videos: bool = False,
              furnished: bool = False, limit: int = Query(50, ge=1, le=200)):
     p = ask_mod.parse(q) if q else ask_mod.Parsed()
     if not (q and p.city_given):
@@ -93,7 +94,7 @@ def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pa
         p.deal, p.sort = deal, sort
     p.bedrooms = bedrooms or p.bedrooms
     p.min_price, p.max_price = min_price or p.min_price, max_price or p.max_price
-    p.max_station_m, p.with_photos = max_station_m, photos
+    p.max_station_m, p.with_photos, p.with_videos = max_station_m, photos, videos
     p.furnished = furnished or p.furnished
     items, total = ask_mod.search_homes(db, p, limit)
     return {"total": total, "items": items, "understood": p.describe()}
@@ -164,7 +165,7 @@ def _track(task: asyncio.Task) -> None:
 
 
 class DetailsRequest(BaseModel):
-    limit: int = Field(100, ge=0, le=1000,
+    limit: int = Field(100, ge=0, le=5000,
                        description="Listing pages to read, about 1 credit each; 0 only finds stations")
 
 

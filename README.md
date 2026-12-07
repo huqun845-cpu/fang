@@ -137,6 +137,10 @@ The API sweeps the rent and buy portals on its own and keeps every listing in th
   the sweep's sources show a `详情页` line (saved / failed), and a health alert fires if every
   detail page failed. To fill in listings that have no details yet without a full sweep:
   `POST /api/v1/homes/details {"limit": 100}` (about 1 Firecrawl credit a page).
+- Listing pages also give walk-through videos (YouTube), 360° tours (Matterport, Kuula…) and MP4 clips;
+  cards show a badge and the listing drawer plays them. With a self-hosted Firecrawl
+  (`FIRECRAWL_SCRAPE_URL` not on api.firecrawl.dev) each sweep reads up to `HOMES_MAX_DETAILS_FREE`
+  (2000) pages and re-reads pages read before videos were collected, so every listing gets photos and videos.
 - Fetches run `HOMES_CONCURRENCY` (3) at a time. When Firecrawl is busy (429, 5xx, timeouts) a page
   is retried twice with a growing wait; a 402 (no credits) stops the sweep and is written to the
   sweep's error. Failures are logged at WARNING with the provider's message.
