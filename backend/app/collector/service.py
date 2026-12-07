@@ -32,7 +32,10 @@ def firecrawl_fetcher(api_key: str, timeout: float = 45.0, fmt: str = "markdown"
             r = await client.post(endpoint, headers=headers,
                                   json={"url": url, "formats": [fmt], "onlyMainContent": fmt == "markdown"})
             r.raise_for_status()
-            data = r.json().get("data") or {}
+            body = r.json()
+            data = body.get("data") or {}
+            if not data.get(fmt) and body.get("error"):
+                raise ValueError(f"Firecrawl: {str(body['error'])[:200]}")
             return data.get(fmt) or ""
     return fetch
 

@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit, urlunsplit
 
+import httpx
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -21,7 +22,6 @@ from app.collector.service import (
     FETCH_ERRORS,
     Extractor,
     Fetcher,
-    _fetch_with_retry,
     from_extracted,
     keep,
 )
@@ -86,13 +86,69 @@ def chains(city: str, deal: str, kind: str, max_pages: int) -> list[tuple[str, l
 MIN_PAGE_CHARS = 3000  # a page this long with no listings found means the parser broke, not an empty page
 
 
+DETAILS = "详情页"  # the sources entry that counts listing pages read for details
+RETRY_STATUS = {408, 425, 429, 500, 502, 503, 504}
+RETRY_WAIT = 3.0  # seconds before the first retry; doubles each time
+NOT_FOUND = re.compile(r"Page not found|Error code 404", re.IGNORECASE)
+
+
+class OutOfCredits(RuntimeError):
+    """Firecrawl answered 402: no credits left, so every further fetch would fail too."""
+
+
+def describe(exc: BaseException) -> str:
+    """One line on what went wrong, with the provider's own message when there is one."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        body = exc.response.text.strip().replace("\n", " ")[:200]
+        return f"HTTP {exc.response.status_code} {body}"
+    return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _retry_after(r: httpx.Response) -> float | None:
+    try:
+        return min(float(r.headers.get("retry-after", "")), 60.0)
+    except ValueError:
+        return None
+
+
+async def fetch_patiently(fetch: Fetcher, url: str, tries: int = 3) -> str:
+    """Fetch a page, waiting and retrying when the provider is busy or slow.
+
+    Run with many requests at once, Firecrawl answers 429 or queues requests past the client's
+    timeout; retrying a little later is what makes those pages come through.
+    """
+    for attempt in range(tries):
+        wait = RETRY_WAIT * 2 ** attempt
+        try:
+            page = await fetch(url)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            if code == 402:
+                raise OutOfCredits(describe(exc)) from exc
+            if code not in RETRY_STATUS or attempt == tries - 1:
+                raise
+            wait, why = _retry_after(exc.response) or wait, describe(exc)
+        except (httpx.TransportError, TimeoutError) as exc:  # includes httpx timeouts
+            if attempt == tries - 1:
+                raise
+            why = describe(exc)
+        else:
+            if not page or NOT_FOUND.search(page[:600]):
+                raise LookupError("empty page")
+            return page
+        log.warning("homes: %s on %s, retry %d in %.0fs", why, url, attempt + 1, wait)
+        await asyncio.sleep(wait)
+    raise LookupError("fetch failed")
+
+
 class Budget:
     def __init__(self, max_fetches: int):
         self.left = max_fetches
         self.used = 0
+        self.stopped = ""  # why fetching stopped early, e.g. no credits left
 
     def take(self) -> bool:
-        if self.left <= 0:
+        if self.left <= 0 or self.stopped:
             return False
         self.left -= 1
         self.used += 1
@@ -109,9 +165,20 @@ async def read_chain(site: str, pages: list[str], fetch: Fetcher, budget: Budget
             break
         try:
             async with sem:
-                md = await _fetch_with_retry(fetch, url)
-        except (*FETCH_ERRORS, LookupError) as exc:
-            log.info("homes: %s failed on %s: %s", site, url, type(exc).__name__)
+                md = await fetch_patiently(fetch, url)
+        except OutOfCredits as exc:
+            budget.stopped = f"Firecrawl 额度用完，已停止采集（{exc}）"
+            log.warning("homes: %s", budget.stopped)
+            errors += 1
+            break
+        except LookupError:
+            if url != pages[0]:
+                break  # an empty later page is just the end of the results
+            log.warning("homes: %s gave an empty first page %s", site, url)
+            errors += 1
+            break
+        except FETCH_ERRORS as exc:
+            log.warning("homes: %s failed on %s: %s", site, url, describe(exc))
             errors += 1
             break
         parsed = parse_listings(md, site)
@@ -121,7 +188,7 @@ async def read_chain(site: str, pages: list[str], fetch: Fetcher, budget: Budget
                     parsed = from_extracted(await extract(url), site, md)
                 ai += 1
             except (*FETCH_ERRORS, LookupError) as exc:
-                log.info("homes: AI extraction failed on %s: %s", url, type(exc).__name__)
+                log.warning("homes: AI extraction failed on %s: %s", url, describe(exc))
         if not parsed:
             break
         found += parsed
@@ -170,10 +237,16 @@ def health_alerts(db: Session, sweep: HomeSweep) -> list[HomeAlert]:
     prev = db.scalars(select(HomeSweep).where(HomeSweep.kind == sweep.kind, HomeSweep.id != sweep.id,
                                               HomeSweep.finished_at.is_not(None))
                       .order_by(HomeSweep.id.desc()).limit(1)).first()
-    if not prev:
-        return []
     out = []
+    details = (sweep.sources or {}).get(DETAILS)
+    if details and details.get("read", 0) == 0 and details.get("errors", 0) > 0:
+        out.append(HomeAlert(sweep_id=sweep.id, kind="health", key=DETAILS,
+                             note=f"详情页 {details['errors']} 页全部读取失败，坐标、照片和电话没有补上，请看服务器日志"))
+    if not prev:
+        return out
     for site, before in (prev.sources or {}).items():
+        if site == DETAILS:
+            continue
         now = (sweep.sources or {}).get(site, {})
         if before.get("read", 0) > 0 and now.get("read", 0) == 0:
             out.append(HomeAlert(sweep_id=sweep.id, kind="health", key=site,
@@ -191,13 +264,28 @@ async def run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: st
                     max_details: int = 0, extract: Extractor | None = None,
                     max_ai_pages: int = 0) -> dict:
     async with _sweep_lock:
-        return await _run_sweep(session_factory, fetch, kind=kind, cities=cities, deals=deals,
+        row: dict = {}
+        return await _guarded(session_factory, row, _run_sweep(session_factory, fetch, row=row, kind=kind, cities=cities, deals=deals,
                                 max_pages=max_pages, max_fetches=max_fetches, concurrency=concurrency,
                                 send=send, fetch_html=fetch_html, max_details=max_details,
-                                extract=extract, max_ai_pages=max_ai_pages)
+                                extract=extract, max_ai_pages=max_ai_pages))
 
 
-async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: str,
+async def _guarded(session_factory: SessionFactory, row: dict, run: Awaitable[dict]) -> dict:
+    """Run a sweep; if it crashes, log why and mark its row finished with the error."""
+    try:
+        return await run
+    except Exception as exc:
+        log.exception("homes sweep failed")
+        with session_factory() as db:
+            sweep = db.get(HomeSweep, row["id"]) if "id" in row else None
+            if sweep and sweep.finished_at is None:
+                sweep.finished_at, sweep.error = datetime.now(UTC), f"采集出错：{describe(exc)}"
+                db.commit()
+        raise
+
+
+async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, row: dict, kind: str,
                      cities: list[str], deals: list[str], max_pages: int, max_fetches: int,
                      concurrency: int, send: Sender | None, fetch_html: Fetcher | None,
                      max_details: int, extract: Extractor | None, max_ai_pages: int) -> dict:
@@ -207,7 +295,7 @@ async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: s
         sweep = HomeSweep(kind=kind, started_at=datetime.now(UTC), sources={})
         db.add(sweep)
         db.commit()
-        sweep_id = sweep.id
+        sweep_id = row["id"] = sweep.id
 
     budget, sem = Budget(max_fetches), asyncio.Semaphore(concurrency)
     ai_budget = Budget(max_ai_pages)
@@ -242,33 +330,45 @@ async def _run_sweep(session_factory: SessionFactory, fetch: Fetcher, *, kind: s
                         HomeListing.last_seen < now - GONE_AFTER).values(active=False))
         db.commit()
 
-    details = 0
-    if fetch_html and max_details > 0:
-        details = await enrich(session_factory, fetch_html, new, max_details, concurrency)
+    details = {"tried": 0, "ok": 0, "failed": 0}
+    if fetch_html and max_details > 0 and not budget.stopped:
+        try:
+            details = await enrich(session_factory, fetch_html, new, max_details, concurrency)
+        except Exception:  # details are extra: the listings above are already saved
+            log.exception("homes: detail pages failed")
+    if details["tried"]:
+        sources[DETAILS] = {"read": details["ok"], "kept": details["ok"],
+                            "errors": details["failed"], "ai": 0}
 
     with session_factory() as db:
         sweep = db.get(HomeSweep, sweep_id)
-        sweep.finished_at, sweep.fetches = datetime.now(UTC), budget.used + details
+        sweep.finished_at, sweep.fetches = datetime.now(UTC), budget.used + details["tried"]
         sweep.sources, sweep.read, sweep.new, sweep.changed = sources, len(items), len(new), len(drops)
-        if budget.left <= 0:
-            sweep.error = f"fetch budget of {max_fetches} used up"
+        if budget.stopped or details.get("stopped"):
+            sweep.error = budget.stopped or details["stopped"]
+        elif budget.left <= 0:
+            sweep.error = f"本次抓取上限 {max_fetches} 页已用完"
         alerts = health_alerts(db, sweep) + evaluate_watches(db, sweep_id, new, drops)
         db.add_all(alerts)
         db.commit()
         if send and alerts:
             await send_alerts(db, alerts, send)
             db.commit()
-        summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "details": details,
-                   "ai_pages": ai_budget.used,
+        summary = {"id": sweep_id, "kind": kind, "fetches": budget.used, "details": details["ok"],
+                   "details_failed": details["failed"], "ai_pages": ai_budget.used,
                    "read": len(items), "new": len(new), "price_drops": len(drops),
                    "alerts": len(alerts), "sources": sources, "error": sweep.error}
-    log.info("homes sweep %s", summary)
+    log.warning("homes sweep %s", summary)
     return summary
 
 
 async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: list[str],
-                 limit: int, concurrency: int = 5) -> int:
-    """Read listing pages for coordinates, photos and furnishing: new listings first."""
+                 limit: int, concurrency: int = 5) -> dict:
+    """Read listing pages for coordinates, photos, furnishing and phone: new listings first.
+
+    Each page is saved as soon as it is read, so one bad page or a stop halfway keeps the rest.
+    Returns how many pages were tried, saved and failed.
+    """
     from app.homes.detail import parse_detail
 
     with session_factory() as db:
@@ -282,23 +382,14 @@ async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: l
         urls = {k: u for k, u in db.execute(select(HomeListing.key, HomeListing.url)
                                             .where(HomeListing.key.in_(keys)))}
     sem = asyncio.Semaphore(concurrency)
+    out: dict = {"tried": 0, "ok": 0, "failed": 0}
 
-    async def one(key: str, url: str) -> tuple[str, str | None]:
-        try:
-            async with sem:
-                return key, await _fetch_with_retry(fetch_html, url)
-        except (*FETCH_ERRORS, LookupError) as exc:
-            log.info("homes: detail page failed %s: %s", url, type(exc).__name__)
-            return key, None
-
-    pages = await asyncio.gather(*(one(k, u) for k, u in urls.items()))
-    now = datetime.now(UTC)
-    with session_factory() as db:
-        for key, html in pages:
+    def save(key: str, html: str) -> None:
+        d = parse_detail(html)
+        with session_factory() as db:
             rec = db.get(HomeListing, key)
-            if rec is None or html is None:
-                continue
-            d = parse_detail(html)
+            if rec is None:
+                return
             if d.lat is not None:
                 rec.lat, rec.lon = d.lat, d.lon
             rec.photos = d.photos or rec.photos
@@ -307,11 +398,50 @@ async def enrich(session_factory: SessionFactory, fetch_html: Fetcher, prefer: l
             if d.size_sqft and not rec.size_sqft:
                 rec.size_sqft = d.size_sqft
                 rec.psf = round(rec.price / d.size_sqft, 2)
-            rec.detail_at = now
-        db.flush()
+            rec.detail_at = datetime.now(UTC)
+            db.commit()
+
+    async def one(key: str, url: str) -> None:
+        if out.get("stopped"):
+            return
+        out["tried"] += 1
+        try:
+            async with sem:
+                if out.get("stopped"):
+                    out["tried"] -= 1
+                    return
+                html = await fetch_patiently(fetch_html, url)
+            save(key, html)
+            out["ok"] += 1
+        except OutOfCredits as exc:
+            out["stopped"] = f"Firecrawl 额度用完，详情页没读完（{exc}）"
+            out["failed"] += 1
+            log.warning("homes: %s", out["stopped"])
+        except (*FETCH_ERRORS, LookupError) as exc:
+            out["failed"] += 1
+            log.warning("homes: detail page failed %s: %s", url, describe(exc))
+        except Exception:
+            out["failed"] += 1
+            log.exception("homes: could not save detail page %s", url)
+
+    await asyncio.gather(*(one(k, u) for k, u in urls.items()))
+    with session_factory() as db:
         locate(db)
         db.commit()
-    return len(urls)
+    log.warning("homes: detail pages read %d, saved %d, failed %d", out["tried"], out["ok"], out["failed"])
+    return out
+
+
+async def fill_details(session_factory: SessionFactory, fetch_html: Fetcher, limit: int,
+                       concurrency: int = 3) -> dict:
+    """Read listing pages that have no details yet, outside a sweep (one at a time with sweeps)."""
+    async with _sweep_lock:
+        return await enrich(session_factory, fetch_html, [], limit, concurrency)
+
+
+def _building(group_key: str) -> str:
+    parts = group_key.split("|")
+    return parts[2] if len(parts) > 2 else group_key
 
 
 def locate(db: Session) -> None:
@@ -326,9 +456,9 @@ def locate(db: Session) -> None:
                                                     HomeListing.lat, HomeListing.lon)
                                              .where(HomeListing.lat.is_not(None),
                                                     HomeListing.group_key != "")):
-            known.setdefault((city, gk.split("|")[2]), (lat, lon))
+            known.setdefault((city, _building(gk)), (lat, lon))
         for rec in missing:
-            hit = known.get((rec.city, rec.group_key.split("|")[2]))
+            hit = known.get((rec.city, _building(rec.group_key)))
             if hit:
                 rec.lat, rec.lon = hit
         db.flush()
@@ -385,7 +515,8 @@ async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[
                                     fetch_html=html_factory() if html_factory else None,
                                     max_details=c.get("max_details", 0),
                                     extract=extractor_factory() if extractor_factory else None,
-                                    max_ai_pages=c.get("max_ai_pages", 0))
+                                    max_ai_pages=c.get("max_ai_pages", 0),
+                                    concurrency=c.get("concurrency", 3))
         except asyncio.CancelledError:
             raise
         except Exception:

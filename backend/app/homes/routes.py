@@ -1,5 +1,6 @@
 """HTTP API: rent/buy listings from the database, sweeps, watches, alerts and instant answers."""
 import asyncio
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -20,8 +21,9 @@ from app.core.secrets import firecrawl_key
 from app.db import SessionLocal, get_db
 from app.homes import ask as ask_mod
 from app.homes.models import HomeAlert, HomeFavorite, HomeListing, HomePrice, HomeSweep, HomeWatch
-from app.homes.sweep import run_sweep
+from app.homes.sweep import fill_details, run_sweep
 
+log = logging.getLogger(__name__)
 router = APIRouter(tags=["homes"])
 DB = Annotated[Session, Depends(get_db)]
 _running: set[asyncio.Task] = set()
@@ -33,19 +35,20 @@ def sweep_config() -> dict:
             "deals": [d for d in split(settings.homes_deals) if d in ("rent", "buy")],
             "full_hours": settings.homes_full_hours, "fresh_minutes": settings.homes_fresh_minutes,
             "max_pages": settings.homes_max_pages, "max_fetches": settings.homes_max_fetches,
-            "max_details": settings.homes_max_details, "max_ai_pages": settings.homes_max_ai_pages}
+            "max_details": settings.homes_max_details, "max_ai_pages": settings.homes_max_ai_pages,
+            "concurrency": settings.homes_concurrency}
 
 
 def make_fetcher() -> Fetcher | None:
     try:
-        return firecrawl_fetcher(firecrawl_key())
+        return firecrawl_fetcher(firecrawl_key(), timeout=90.0)
     except CollectorNotConfigured:
         return None
 
 
 def make_html_fetcher() -> Fetcher | None:
     try:
-        return firecrawl_fetcher(firecrawl_key(), fmt="rawHtml")
+        return firecrawl_fetcher(firecrawl_key(), timeout=90.0, fmt="rawHtml")
     except CollectorNotConfigured:
         return None
 
@@ -137,7 +140,7 @@ class SweepRequest(BaseModel):
 async def start_sweep(body: SweepRequest):
     fetch = make_fetcher()
     if fetch is None:
-        raise HTTPException(503, "Rent/buy collection is not configured: add a Firecrawl key on the settings page")
+        raise HTTPException(503, "长租买房采集还没配置：请先在设置页填写 Firecrawl key")
     c = sweep_config()
     cities = [x for x in (body.cities or c["cities"]) if x in CITIES]
     deals = [x for x in (body.deals or c["deals"]) if x in ("rent", "buy")]
@@ -146,10 +149,33 @@ async def start_sweep(body: SweepRequest):
                                          max_fetches=body.max_fetches or c["max_fetches"],
                                          send=make_sender(), fetch_html=make_html_fetcher(),
                                          max_details=c["max_details"], extract=make_extractor(),
-                                         max_ai_pages=c["max_ai_pages"]))
-    _running.add(task)
-    task.add_done_callback(_running.discard)
+                                         max_ai_pages=c["max_ai_pages"], concurrency=c["concurrency"]))
+    _track(task)
     return {"started": True, "kind": body.kind, "cities": cities, "deals": deals}
+
+
+def _track(task: asyncio.Task) -> None:
+    def done(t: asyncio.Task) -> None:
+        _running.discard(t)
+        if not t.cancelled() and t.exception():
+            log.error("homes background task failed: %s", t.exception())
+    _running.add(task)
+    task.add_done_callback(done)
+
+
+class DetailsRequest(BaseModel):
+    limit: int = Field(100, ge=1, le=1000, description="Listing pages to read, about 1 credit each")
+
+
+@router.post("/homes/details", status_code=status.HTTP_202_ACCEPTED)
+async def start_details(body: DetailsRequest):
+    """Read listing pages that have no details yet (coordinates, photos, phone), newest first."""
+    fetch_html = make_html_fetcher()
+    if fetch_html is None:
+        raise HTTPException(503, "长租买房采集还没配置：请先在设置页填写 Firecrawl key")
+    _track(asyncio.create_task(fill_details(SessionLocal, fetch_html, body.limit,
+                                            sweep_config()["concurrency"])))
+    return {"started": True, "limit": body.limit}
 
 
 class WatchCreate(BaseModel):

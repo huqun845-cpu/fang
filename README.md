@@ -133,7 +133,13 @@ The API sweeps the rent and buy portals on its own and keeps every listing in th
 - After each sweep up to `HOMES_MAX_DETAILS` (150) listing pages are read, new listings first, for
   coordinates, photos and furnishing (JSON-LD on PropertyGuru, iProperty and EdgeProp). Mudah
   listings borrow the coordinates of another listing in the same building. Each listing then gets
-  its nearest LRT/MRT/Monorail station and walking time.
+  its nearest LRT/MRT/Monorail station and walking time. Each page is saved as soon as it is read;
+  the sweep's sources show a `详情页` line (saved / failed), and a health alert fires if every
+  detail page failed. To fill in listings that have no details yet without a full sweep:
+  `POST /api/v1/homes/details {"limit": 100}` (about 1 Firecrawl credit a page).
+- Fetches run `HOMES_CONCURRENCY` (3) at a time. When Firecrawl is busy (429, 5xx, timeouts) a page
+  is retried twice with a growing wait; a 402 (no credits) stops the sweep and is written to the
+  sweep's error. Failures are logged at WARNING with the provider's message.
 - Sources: PropertyGuru, iProperty, Mudah, EdgeProp, Speedhome, iBilik, Carousell (posts older than a
   year are skipped) and, for buying in KL and Selangor, bank auctions from settlers.com.my (reserve
   price, the site's estimate, tenure and auction date; past auctions are skipped).
