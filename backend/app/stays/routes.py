@@ -119,6 +119,31 @@ def job_stays(job_id: str, jobs: Jobs, filters: Filters,
     return {"job": job, "total": len(items), "items": items[offset:offset + limit]}
 
 
+@router.get("/jobs/{job_id}/stay/{platform}/{listing_id}")
+def job_stay(job_id: str, platform: str, listing_id: str, jobs: Jobs):
+    """One listing from a run, for a shared link."""
+    _job(jobs, job_id)
+    for s in jobs.stays(job_id):
+        if s.platform == platform and s.listing_id == listing_id:
+            return s
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "这套房源不在这次采集里")
+
+
+@router.get("/jobs/{job_id}/group/{group}")
+def job_group(job_id: str, group: str, jobs: Jobs, check_out: str | None = None):
+    """The same building and size on every platform in this run, cheapest first."""
+    _job(jobs, job_id)
+    same = [s for s in jobs.stays(job_id) if s.group == group]
+    if not same:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "这组房源不在这次采集里")
+
+    def night(s: Stay) -> float:
+        p = s.prices.get(check_out) if check_out else None
+        p = p or next(iter(s.prices.values()), None)
+        return p.per_night if p else 1e12
+    return sorted(same, key=night)
+
+
 def _dates(job: Job) -> tuple[list[str], str]:
     return [c.isoformat() for c in job.query.check_outs], job.query.check_in.isoformat()
 

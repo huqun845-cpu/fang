@@ -103,3 +103,33 @@ def price_history(db: Db, platform: str, listing_id: str, check_in: date, check_
         .order_by(StaySnapshot.observed_at)).all()
     return [{"observed_at": s.observed_at, "per_night": s.per_night, "total": s.total, "job_id": s.job_id}
             for s in snaps]
+
+
+@router.get("/calendar")
+def price_calendar(db: Db, platform: str | None = None, listing_id: str | None = None,
+                   since: date | None = None, limit: int = Query(90, ge=1, le=365)):
+    """Prices by stay dates, from runs already collected (no credits spent).
+
+    Without a listing: the cheapest and average nightly price of each pair of dates, from the
+    latest run that covered it. With one: that listing's latest nightly price for each pair.
+    """
+    from sqlalchemy import func
+
+    q = select(StaySnapshot.check_in, StaySnapshot.check_out, StaySnapshot.job_id,
+               func.min(StaySnapshot.per_night), func.avg(StaySnapshot.per_night),
+               func.count(StaySnapshot.id), func.max(StaySnapshot.observed_at))
+    if platform and listing_id:
+        q = q.where(StaySnapshot.key == f"{platform}:{listing_id}")
+    if since:
+        q = q.where(StaySnapshot.check_in >= since)
+    rows = db.execute(q.group_by(StaySnapshot.check_in, StaySnapshot.check_out, StaySnapshot.job_id)).all()
+    latest: dict[tuple[date, date], tuple] = {}
+    for r in rows:
+        k = (r[0], r[1])
+        if k not in latest or r[6] > latest[k][6]:
+            latest[k] = r
+    out = [{"check_in": r[0], "check_out": r[1], "nights": (r[1] - r[0]).days, "job_id": r[2],
+            "min_per_night": round(r[3], 2), "avg_per_night": round(r[4], 2), "count": r[5], "observed_at": r[6]}
+           for r in latest.values()]
+    out.sort(key=lambda x: (x["check_in"], x["check_out"]))
+    return out[:limit]

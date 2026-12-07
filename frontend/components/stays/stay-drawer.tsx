@@ -1,7 +1,8 @@
 'use client';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
+import {PriceHistory, SameBuilding, StayDates} from './price-panels';
 import dynamic from 'next/dynamic';
-import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, Maximize2, MessageCircle, ShieldAlert, Navigation, Ruler, Train, X} from 'lucide-react';
+import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, Maximize2, Share2, MessageCircle, ShieldAlert, Navigation, Ruler, Train, X} from 'lucide-react';
 import {Badge} from '@/components/ui/primitives';
 import {safeUrl} from '@/lib/homes/types';
 import {tagLabel} from '@/lib/i18n';
@@ -22,9 +23,19 @@ export async function contactHost(text: string, url: string): Promise<boolean> {
   return copied;
 }
 
-export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose, detail}: {
+export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose, detail, jobId, onOpenOther}: {
   stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void; detail?: StayDetail;
+  jobId?: string; onOpenOther?: (s: Stay) => void;
 }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => { closeRef.current?.focus(); }, [s.listing_id]);
+  const share = async () => {
+    const link = `${window.location.origin}/stays?${new URLSearchParams({...(jobId ? {job: jobId} : {}), stay: `${s.platform}:${s.listing_id}`, co: price?.check_out ?? checkOut})}`;
+    const text = `${zh || stayTitleZh(s)}，${price ? `每晚 RM${Math.round(price.per_night)}` : ''}${s.station ? `，走到 ${s.station} 站约 ${s.walk_min} 分钟` : ''}`;
+    if (navigator.share) { try { await navigator.share({title: '吉隆坡日租', text, url: link}); return; } catch { /* cancelled: fall back to copying */ } }
+    const ok = await navigator.clipboard.writeText(`${text}\n${link}`).then(() => true, () => false);
+    setNote(ok ? '链接已复制，发给别人点开就能看到这套房（需要能打开本站）。' : `请手动复制链接：${link}`);
+  };
   const [i, setI] = useState(0);
   const [full, setFull] = useState(false);
   const [asks, setAsks] = useState(DEFAULT_STAY_ASKS);
@@ -51,8 +62,8 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
     : `浏览器不让自动复制，请先手动复制上面的话术。已在新窗口打开 ${platformLabel(s.platform)}。`);
 
   return <div className="vw-overlay" onClick={onClose}>
-    <aside className="vw-drawer st-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
-      <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
+    <aside className="vw-drawer st-drawer" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
+      <button ref={closeRef} type="button" className="vw-close" aria-label="关闭详情" onClick={onClose}><X size={18}/></button>
       <div className="st-gallery">
         <div className="st-gallery-none">{photos.length ? '照片加载失败' : '暂无照片'}</div>
         {photos.length > 0 && <img key={photos[i]} src={photos[i]} alt="" referrerPolicy="no-referrer" onClick={() => setFull(true)} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
@@ -94,11 +105,16 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
         {tags.length > 0 && <div className="vw-chips">{tags.map(t => <span key={t} className="chip">{t}</span>)}</div>}
         {price && <div className="st-total"><b>预计总花费 {rm(totalWithTax(price).total)}</b><span>房费 {rm(price.total)}（{price.nights} 晚，含平台标示的税费）+ 旅游税约 {rm(totalWithTax(price).tax)}（外国游客每晚 RM10，马来西亚人免）。押金、清洁费若另收，以平台结账页为准。</span></div>}
 
+        <SameBuilding stay={s} jobId={jobId} checkOut={price?.check_out ?? checkOut} onOpen={o => onOpenOther?.(o)}/>
+        <StayDates stay={s} current={{checkIn, checkOut: price?.check_out ?? checkOut}}/>
+        {price && <div className="st-trend"><b>这几天的价格走势</b><PriceHistory stay={s} checkIn={checkIn} checkOut={price.check_out}/></div>}
+
         <DetailSection stay={s} detail={detail}/>
 
         <div className="vw-actions wrap">
           <button type="button" className={`btn ${saved ? '' : 'btn-ghost'}`} onClick={onSave}><Heart size={13} fill={saved ? 'currentColor' : 'none'}/> {saved ? '已收藏' : '收藏'}</button>
           <a className="btn btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=transit`} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图导航</a>
+          <button type="button" className="btn btn-ghost" onClick={share}><Share2 size={13}/> 分享这套</button>
           <a className="btn btn-ghost" href={`https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>
         </div>
         <ListingMap items={[stayAsItem(s, checkOut)]} activeUrl={stayAsItem(s).url} saved={() => saved} onSelect={() => undefined} fitKey={stayAsItem(s).url} className="vw-map-small st-map"/>

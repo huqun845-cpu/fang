@@ -224,6 +224,15 @@ def test_api_collect_then_filter_and_export(stays_api):
     assert (store.root / f"{job_id}.json").exists()
     reloaded = JobStore(store.root)
     assert reloaded.get(job_id).total == job["total"] and reloaded.stays(job_id)
+    grouped = [st for st in reloaded.stays(job_id) if st.group]
+    if grouped:
+        g = client.get(f"/api/v1/stays/jobs/{job_id}/group/{grouped[0].group}").json()
+        assert len(g) >= 2 and len({x["platform"] for x in g}) >= 2
+    assert client.get(f"/api/v1/stays/jobs/{job_id}/group/nope").status_code == 404
+    one = reloaded.stays(job_id)[0]
+    got = client.get(f"/api/v1/stays/jobs/{job_id}/stay/{one.platform}/{one.listing_id}").json()
+    assert got["listing_id"] == one.listing_id
+    assert client.get(f"/api/v1/stays/jobs/{job_id}/stay/airbnb/none").status_code == 404
 
 
 def test_api_rejects_bad_dates(stays_api):

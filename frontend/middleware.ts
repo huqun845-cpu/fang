@@ -27,4 +27,4 @@ export async function middleware(req: NextRequest) {
   return NextResponse.redirect(url);
 }
 
-export const config = {matcher: ['/((?!login|api/|_next/|favicon|icon|robots).*)']};
+export const config = {matcher: ['/((?!login|api/|_next/|favicon|icon|robots|manifest.webmanifest|sw.js).*)']};

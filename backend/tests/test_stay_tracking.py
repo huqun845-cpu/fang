@@ -157,6 +157,11 @@ def test_watch_api_creates_schedule_and_lists_alerts(api):
     hist = client.get("/api/v1/stays/history", params={"platform": "airbnb", "listing_id": "1",
                                                        "check_in": "2026-12-08", "check_out": "2026-12-12"}).json()
     assert [h["per_night"] for h in hist] == [300, 200]
+    cal = client.get("/api/v1/stays/calendar").json()
+    assert len(cal) == 1 and cal[0]["job_id"] == "j2" and cal[0]["min_per_night"] == 200 and cal[0]["nights"] == 4
+    mine = client.get("/api/v1/stays/calendar", params={"platform": "airbnb", "listing_id": "1"}).json()
+    assert mine[0]["min_per_night"] == 200
+    assert client.get("/api/v1/stays/calendar", params={"platform": "airbnb", "listing_id": "9"}).json() == []
     wid = r.json()["id"]
     assert client.delete(f"/api/v1/stays/watches/{wid}").status_code == 204
     assert client.delete(f"/api/v1/stays/watches/{wid}").status_code == 404

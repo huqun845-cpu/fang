@@ -15,6 +15,11 @@ describe('stay decision helpers', () => {
     const risky = stayTags(stay({reviews: 0, rating: null, photos: [], station_m: null}), {median: 400, perNight: 150});
     expect(risky.filter(t => t.tone === 'risk').map(t => t.text)).toEqual(expect.arrayContaining(['没有评价', '照片很少', '离地铁远', '价格低得反常，先问实拍']));
   });
+  it('flags contact details in the title and tiny 3-bedroom flats', () => {
+    const t = stayTags(stay({name: 'KLCC 3BR WhatsApp +60 12-345 6789', bedrooms: 3, size_sqm: 30})).map(x => x.text);
+    expect(t).toContain('标题里留联系方式或要私下交易，警惕');
+    expect(t).toContain('3 房却只有 30 平方米');
+  });
   it('adds RM10 tourism tax per night', () => {
     expect(totalWithTax({total: 600, nights: 3})).toEqual({tax: 30, total: 630});
   });

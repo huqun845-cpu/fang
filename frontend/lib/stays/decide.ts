@@ -10,6 +10,9 @@ export const STAY_SCAM_TIPS = [
   '照片太完美、价格远低于同楼其他房源、评价很少或没有，要先问实拍视频。',
   '入住时先拍下房间现状（尤其损坏处），退房再拍一次，押金纠纷时用得上。',
   '押金、清洁费、旅游税是否已含在总价里，付款前在平台结账页确认。',
+  '入住前一两天房东突然说“房子有问题，给你换一套”并要求补差价或改到站外付款，直接拒绝并联系平台客服。',
+  '到了楼下才发现是“酒店式公寓中介代管”很正常，但入住要交现金押金时，先问清楚退还方式并拿收据。',
+  '同一套照片在不同平台用不同名字出现、价格差很多，可能是盗图房源，以评价多的那个为准。',
 ];
 
 export type Tag = {text: string; tone: 'good' | 'risk'};
@@ -27,6 +30,14 @@ export function stayTags(s: Stay, others?: {median?: number; perNight?: number})
   if (s.free_cancellation === false) t.push({text: '不可免费取消', tone: 'risk'});
   if (s.station_m == null || s.station_m > 1500) t.push({text: '离地铁远', tone: 'risk'});
   if (others?.median && others.perNight && others.perNight < others.median * 0.5 && (s.reviews ?? 0) < 5) t.push({text: '价格低得反常，先问实拍', tone: 'risk'});
+  const name = s.name.toLowerCase();
+  if (/whats\s?app|wechat|telegram|line id|wa\.me|\+?60\s?1\d[\d\s-]{6,}|contact me|call me|direct (booking|deal)|cash only|bank transfer/.test(name))
+    t.push({text: '标题里留联系方式或要私下交易，警惕', tone: 'risk'});
+  if (s.rating != null && s.rating >= 9.8 && (s.reviews ?? 0) < 10) t.push({text: '满分但评价很少', tone: 'risk'});
+  if (others?.median && others.perNight && others.perNight < others.median * 0.4) {
+    if (!t.some(x => x.text.startsWith('价格低得反常'))) t.push({text: '价格不到同类一半，先问清楚', tone: 'risk'});
+  }
+  if ((s.bedrooms ?? 0) >= 3 && s.size_sqm != null && s.size_sqm < 45) t.push({text: `${s.bedrooms} 房却只有 ${Math.round(s.size_sqm)} 平方米`, tone: 'risk'});
   return t;
 }
 
@@ -72,7 +83,7 @@ export function staysCsv(items: DecideItem[], title: (s: Stay) => string): strin
     const p = i.price;
     return [title(i.stay), platformLabel(i.stay.platform), p ? Math.round(p.per_night) : '', p ? Math.round(p.total) : '', p?.nights ?? '',
       p ? Math.round(totalWithTax(p).total) : '', i.stay.bedrooms ?? '', i.stay.beds ?? '', i.stay.bathrooms ?? '', i.stay.station, i.stay.walk_min ?? '',
-      i.stay.rating ?? '', i.stay.reviews ?? '', i.stay.free_cancellation ? '是' : '', i.stay.no_prepayment ? '是' : '',
+      i.stay.rating ?? '', i.stay.reviews ?? '', i.stay.free_cancellation === true ? '是' : i.stay.free_cancellation === false ? '否' : '未知', i.stay.no_prepayment === true ? '是' : i.stay.no_prepayment === false ? '否' : '未知',
       STATUS_ZH[i.status ?? 'todo'] ?? '', i.score ?? '', i.note ?? '', p?.url || i.stay.url];
   });
   return '﻿' + [head, ...rows].map(r => r.map(cell).join(',')).join('\n');

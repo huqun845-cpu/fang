@@ -1,11 +1,12 @@
 'use client';
-import {useEffect, useMemo, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {keepPreviousData, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, ClipboardCopy, Download, Heart, LineChart, List, Map as MapIcon, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
 import {SmartBar} from './smart-bar';
+import {MarketCalendar, PriceHistory} from './price-panels';
 import {contactUrl, favId, stayAsItem, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
 import {DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
 import {ASKED_NOTE, STAY_QUICK_NOTES, downloadText, staysShareText, stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
@@ -93,6 +94,25 @@ export function StaysWorkbench() {
   const titles = useStayTitles(shownNames);
   const detailMap = useJobDetails(job?.status === 'done' ? job.id : undefined);
   const [view, setView] = useState<'list' | 'map'>('list');
+  const sharedDone = useRef(false);
+  // A shared link (?job=…&stay=platform:id&co=…) opens that listing straight away.
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const [platform, ...rest] = (q.get('stay') ?? '').split(':');
+    const sharedJob = q.get('job');
+    if (!sharedJob || !platform || !rest.length || !jobs.data || sharedDone.current) return;
+    sharedDone.current = true;
+    const listing = rest.join(':');
+    setJobId(sharedJob);
+    apiFetch<Stay>(`/api/v1/stays/jobs/${sharedJob}/stay/${platform}/${encodeURIComponent(listing)}`).then(st => {
+      const j = jobs.data?.find(x => x.id === sharedJob);
+      const co = q.get('co') || Object.keys(st.prices)[0] || '';
+      setFilters(f => ({...f, check_out: co}));
+      const p = st.prices[co] ?? Object.values(st.prices)[0];
+      setOpen({stay: st, checkIn: j?.query.check_in ?? (p ? plus(p.check_out, -p.nights) : co), checkOut: co, jobId: sharedJob});
+    }).catch(() => setSharedError('分享的这套房在这次采集里找不到了，可能采集记录已清理。'));
+  }, [jobs.data]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const [sharedError, setSharedError] = useState('');
   const median = useMemo(() => {
     const n = (results.data?.items ?? []).map(s => (s.prices[filters.check_out] ?? Object.values(s.prices)[0])?.per_night).filter((x): x is number => x != null).sort((a, b) => a - b);
     return n.length >= 5 ? n[Math.floor(n.length / 2)] : undefined;
@@ -181,6 +201,7 @@ export function StaysWorkbench() {
       </form>
     </Card>}
 
+    {sharedError && <p className="stays-error" role="alert">{sharedError}</p>}
     <div className="stays-columns">
       <section>
         <SmartBar job={job} jobs={jobs.data ?? []} filters={filters} setF={setF} zh={titles.zh}
@@ -248,6 +269,7 @@ export function StaysWorkbench() {
 
       <aside className="stays-side">
         {job?.status === 'done' && <DetailCard jobId={job.id} onDone={() => detailMap.refetch()}/>}
+        <MarketCalendar activeJob={jobId} onPick={(id, co) => { setJobId(id); setFilters(f => ({...f, check_out: co})); setPage(0); window.scrollTo({top: 0, behavior: 'smooth'}); }}/>
         <div id="st-favs"/>
         <FavsCard favs={favs.favs} zh={titles.zh} onOpen={f => setOpen({stay: f.stay, checkIn: f.checkIn, checkOut: f.checkOut})} onRemove={favs.remove} onUpdate={favs.update}/>
         <Card>
@@ -293,7 +315,7 @@ export function StaysWorkbench() {
       <button type="button" onClick={() => document.querySelector('.st-smart')?.scrollIntoView({behavior: 'smooth'})}><MessageCircle size={16}/> 说一句</button>
     </nav>}
     {open && <StayDrawer stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
-      detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
+      detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} jobId={open.jobId} onOpenOther={o => setOpen({...open, stay: o})} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
   </main>;
 }
 
@@ -392,7 +414,7 @@ function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: 
             <td>{f.stay.bedrooms ?? '?'} 房{f.stay.beds ? ` ${f.stay.beds} 床` : ''}{f.stay.bathrooms ? ` ${f.stay.bathrooms} 卫` : ''}</td>
             <td className={nearest != null && f.stay.station_m === nearest ? 'best' : ''}>{f.stay.station ? `${f.stay.station} · 步行 ${f.stay.walk_min} 分钟` : '3 公里内无站'}</td>
             <td className={top != null && f.stay.rating === top ? 'best' : ''}>{f.stay.rating ? `${f.stay.rating.toFixed(1)}（${f.stay.reviews ?? 0} 条）` : '暂无'}</td>
-            <td>{f.stay.free_cancellation ? '可免费取消' : '不确定'} · {f.stay.no_prepayment ? '无需预付' : '需预付'}</td>
+            <td>{cancelText(f.stay)}</td>
             <td>{FAV_STATUS[f.status ?? 'todo']}{f.score ? ` · ${'★'.repeat(f.score)}` : ''}{f.note ? <><br/><small className="stays-hint">{f.note}</small></> : null}</td>
             <td>{risks.length ? <small className="st-risk-text">{risks.map(r => r.text).join('、')}</small> : <small className="settings-ok">无明显风险</small>}</td>
           </tr>;
@@ -401,6 +423,13 @@ function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: 
       <p className="stays-hint">绿色是最便宜、离地铁最近、评分最高的。综合推荐按价格、步行距离、评分和你打的星算；淘汰的不参与。旅游税按外国游客每晚 RM10 估算。</p>
     </div></div>}
   </Card>;
+}
+
+/** Same words as the cards: only say "不可" when the platform said so. */
+function cancelText(s: Stay) {
+  const c = s.free_cancellation === true ? '可免费取消' : s.free_cancellation === false ? '不可免费取消' : '取消政策看平台页面';
+  const p = s.no_prepayment === true ? '无需预付' : s.no_prepayment === false ? '需预付' : '预付要求看平台页面';
+  return `${c} · ${p}`;
 }
 
 const FAV_STATUS: Record<string, string> = {todo: '待定', liked: '满意', out: '淘汰'};
@@ -489,7 +518,7 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median
   return <Card className="stays-card">
     <div className="stays-photo">
       <span onClick={onOpen}>{photo ? '照片加载失败' : '暂无照片'}</span>
-      {photo && <img key={photo} src={photo} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onClick={onOpen} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
+      {photo && <img key={photo} src={photo} alt={zh || stayTitleZh(s)} loading="lazy" decoding="async" referrerPolicy="no-referrer" onClick={onOpen} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
       <button type="button" className={`st-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={onSave}><Heart size={16} fill={saved ? 'currentColor' : 'none'}/></button>
       <span className={`stays-platform ${s.platform}`}>{platformLabel(s.platform)}</span>
       {s.photos.length > 1 && <>
@@ -527,22 +556,6 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median
       {showHistory && price && <PriceHistory stay={s} checkIn={checkIn} checkOut={price.check_out}/>}
     </div>
   </Card>;
-}
-
-function PriceHistory({stay, checkIn, checkOut}: {stay: Stay; checkIn: string; checkOut: string}) {
-  const q = useQuery({
-    queryKey: ['stay-history', stay.platform, stay.listing_id, checkIn, checkOut],
-    queryFn: () => apiFetch<HistoryPoint[]>(`/api/v1/stays/history?${new URLSearchParams({platform: stay.platform, listing_id: stay.listing_id, check_in: checkIn, check_out: checkOut})}`),
-    retry: false,
-  });
-  const pts = (q.data ?? []).map(p => p.per_night);
-  if (q.isLoading) return <small className="stays-hint">正在加载价格走势…</small>;
-  if (pts.length < 2) return <small className="stays-hint">{pts.length ? `只记录过一次：${rm(pts[0])} / 晚。下次采集后会出现走势线。` : '还没有历史价格。'}</small>;
-  const lo = Math.min(...pts), hi = Math.max(...pts), last = pts.at(-1)!;
-  return <div className="stays-history">
-    <svg viewBox="0 0 220 48" role="img" aria-label="每晚价格走势"><polyline points={sparkline(pts, 220, 48)} fill="none" stroke="var(--blue)" strokeWidth="2"/></svg>
-    <small className="stays-hint">记录 {pts.length} 次 · 现在 {rm(last)} · 最低 {rm(lo)} · 最高 {rm(hi)}{last <= lo ? ' · 历史最低' : ''}</small>
-  </div>;
 }
 
 function formatInterval(minutes: number) {
