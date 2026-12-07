@@ -198,7 +198,9 @@ class FavoriteAdd(BaseModel):
 
 
 class FavoriteNote(BaseModel):
-    note: str = Field(max_length=1000)
+    note: str | None = Field(default=None, max_length=1000)
+    status: Literal["todo", "liked", "out"] | None = None
+    score: int | None = Field(default=None, ge=0, le=5)
 
 
 @router.get("/favorites")
@@ -222,7 +224,7 @@ def add_favorite(body: FavoriteAdd, jobs: Jobs):
 @router.patch("/favorites/{fav_id}")
 def note_favorite(fav_id: str, body: FavoriteNote):
     from app.stays import favorites
-    fav = favorites.set_note(fav_id, body.note)
+    fav = favorites.update(fav_id, note=body.note, status=body.status, score=body.score)
     if fav is None:
         raise HTTPException(status_code=404, detail="没有这条收藏")
     return fav

@@ -54,7 +54,7 @@ def add(stay: Stay, check_in: str, check_out: str) -> dict:
         night = _night(data, check_out)
         fav = {"id": fid, "stay": data, "checkIn": check_in, "checkOut": check_out, "note": "",
                "added": datetime.now(UTC).isoformat(), "saved_per_night": night, "last_per_night": night,
-               "gone": False}
+               "gone": False, "status": "todo", "score": None}
         favs.append(fav)
         save(favs)
     return fav
@@ -68,13 +68,17 @@ def remove(fid: str) -> bool:
     return len(rest) < len(favs)
 
 
-def set_note(fid: str, note: str) -> dict | None:
+def update(fid: str, **changes) -> dict | None:
+    """note, status (todo | liked | out) and score (1-5, 0 clears)."""
     with _lock:
         favs = load()
         hit = None
         for f in favs:
             if f["id"] == fid:
-                f["note"], hit = note, f
+                for k, v in changes.items():
+                    if v is not None:
+                        f[k] = (v or None) if k == "score" else v
+                hit = f
         save(favs)
     return hit
 

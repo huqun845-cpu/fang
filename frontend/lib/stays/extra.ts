@@ -17,6 +17,7 @@ export function useStayTitles(names: string[]): {zh: Record<string, string>; ai:
 export interface StayFav {
   id: string; stay: Stay; checkIn: string; checkOut: string; note: string; added: string;
   saved_per_night: number | null; last_per_night: number | null; gone: boolean;
+  status?: 'todo' | 'liked' | 'out'; score?: number | null;
 }
 export const favId = (s: Pick<Stay, 'platform' | 'listing_id'>) => `${s.platform}:${s.listing_id}`;
 
@@ -29,18 +30,19 @@ export function useStayFavs() {
   const add = useMutation({mutationFn: (b: {job_id: string; platform: string; listing_id: string; check_out: string}) =>
     apiFetch('/api/v1/stays/favorites', {method: 'POST', body: JSON.stringify(b)}), onSuccess: refresh});
   const del = useMutation({mutationFn: (id: string) => apiFetch(`/api/v1/stays/favorites/${encodeURIComponent(id)}`, {method: 'DELETE'}), onSuccess: refresh});
-  const note = useMutation({mutationFn: (v: {id: string; note: string}) =>
-    apiFetch(`/api/v1/stays/favorites/${encodeURIComponent(v.id)}`, {method: 'PATCH', body: JSON.stringify({note: v.note})}), onSuccess: refresh});
+  const patch = useMutation({mutationFn: ({id, ...body}: {id: string; note?: string; status?: string; score?: number}) =>
+    apiFetch(`/api/v1/stays/favorites/${encodeURIComponent(id)}`, {method: 'PATCH', body: JSON.stringify(body)}), onSuccess: refresh});
   return {
     favs,
-    error: (add.error || del.error) as Error | null,
+    error: (add.error || del.error || patch.error) as Error | null,
     has: (s: Pick<Stay, 'platform' | 'listing_id'>) => favs.some(f => f.id === favId(s)),
     toggle: (stay: Stay, jobId: string, checkOut: string) => {
       const id = favId(stay);
       if (favs.some(f => f.id === id)) del.mutate(id);
       else add.mutate({job_id: jobId, platform: stay.platform, listing_id: stay.listing_id, check_out: checkOut});
     },
-    setNote: (id: string, text: string) => note.mutate({id, note: text}),
+    setNote: (id: string, text: string) => patch.mutate({id, note: text}),
+    update: (id: string, body: {note?: string; status?: 'todo' | 'liked' | 'out'; score?: number}) => patch.mutate({id, ...body}),
     remove: (id: string) => del.mutate(id),
   };
 }

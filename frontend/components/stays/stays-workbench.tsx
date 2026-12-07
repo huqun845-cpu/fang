@@ -1,12 +1,14 @@
 'use client';
 import {useEffect, useMemo, useState} from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
+import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, List, Map as MapIcon, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
 import {SmartBar} from './smart-bar';
-import {contactUrl, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
+import {contactUrl, favId, stayAsItem, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
 import {DEFAULT_STAY_ASKS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
+import {STAY_QUICK_NOTES, downloadText, stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
 import {apiFetch} from '@/lib/api/client';
 import {tagLabel} from '@/lib/i18n';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
@@ -17,6 +19,7 @@ import {
 } from '@/lib/stays/types';
 
 const PAGE = 60;
+const ListingMap = dynamic(() => import('@/components/viewing/listing-map'), {ssr: false, loading: () => <div className="st-results-map">地图加载中…</div>});
 const STATUS_ZH: Record<string, string> = {running: '采集中', done: '完成', failed: '失败', queued: '排队中', cancelled: '已取消'};
 const rm = (n: number) => `RM ${Math.round(n).toLocaleString('en-MY')}`;
 const safeUrl = (u?: string) => (u && /^https:\/\//.test(u) ? u : undefined);
@@ -86,6 +89,11 @@ export function StaysWorkbench() {
   const shownNames = [...(results.data?.items ?? []).map(s => s.name), ...favs.favs.map(f => f.stay.name)];
   const titles = useStayTitles(shownNames);
   const detailMap = useJobDetails(job?.status === 'done' ? job.id : undefined);
+  const [view, setView] = useState<'list' | 'map'>('list');
+  const median = useMemo(() => {
+    const n = (results.data?.items ?? []).map(s => (s.prices[filters.check_out] ?? Object.values(s.prices)[0])?.per_night).filter((x): x is number => x != null).sort((a, b) => a - b);
+    return n.length >= 5 ? n[Math.floor(n.length / 2)] : undefined;
+  }, [results.data, filters.check_out]);
 
   const start = useMutation({
     mutationFn: async () => {
@@ -199,11 +207,19 @@ export function StaysWorkbench() {
           <p className="stays-hint">{results.data ? `共 ${results.data.total} 套符合` : '加载中…'} · 价格为马币，含各平台标示的税费 · 标题{titles.ai ? '已由 AI 翻译成中文' : '按房源信息生成中文（在设置里填 AI 密钥可翻译原标题）'}，点房源看详情{filters.sort === 'best' ? ' · 综合推荐：评分低于 7 分或评价少于 5 条的排在后面' : ''}</p>
           {watch.isSuccess && <p className="settings-ok">已开始监控这组条件。每 24 小时重新采集一次价格，降价和新房源会推送到 Telegram（需先在设置里接好）。</p>}
           {watch.error && <p className="stays-error">{(watch.error as Error).message}</p>}
-          <div className="stays-grid">
-            {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in}
+          <div className="st-viewtoggle">
+            <button type="button" className={`chip ${view === 'list' ? 'chip-on' : ''}`} onClick={() => setView('list')}><List size={13}/> 列表</button>
+            <button type="button" className={`chip ${view === 'map' ? 'chip-on' : ''}`} onClick={() => setView('map')}><MapIcon size={13}/> 地图</button>
+            {view === 'map' && <span className="stays-hint">地图上是这一页的 {results.data?.items.length ?? 0} 套，标签是每晚价格，点一下看详情；红心是收藏的。</span>}
+          </div>
+          {view === 'map' && results.data && <ListingMap items={results.data.items.map(s => stayAsItem(s, filters.check_out))} activeUrl={open ? favId(open.stay) : undefined}
+            saved={it => favs.favs.some(f => f.id === it.url)} fitKey={`${jobId}|${page}|${JSON.stringify(filters)}`} className="st-results-map"
+            onSelect={it => { const s = results.data!.items.find(x => favId(x) === it.url); if (s) setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id}); }}/>}
+          {view === 'list' && <div className="stays-grid">
+            {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in} median={median}
               zh={titles.zh[s.name]} saved={favs.has(s)} onSave={() => favs.toggle(s, job.id, filters.check_out || job.query.check_outs[0])}
               onOpen={() => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>)}
-          </div>
+          </div>}
           {results.data && !results.data.items.length && <EmptyState title="没有符合条件的房源" detail="试试放宽步行距离、多选几个房数，或提高价格上限。"/>}
           {results.data && results.data.total > PAGE && <div className="stays-pager">
             <button className="chip" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</button>
@@ -216,7 +232,7 @@ export function StaysWorkbench() {
 
       <aside className="stays-side">
         {job?.status === 'done' && <DetailCard jobId={job.id} onDone={() => detailMap.refetch()}/>}
-        <FavsCard favs={favs.favs} zh={titles.zh} onOpen={f => setOpen({stay: f.stay, checkIn: f.checkIn, checkOut: f.checkOut})} onRemove={favs.remove}/>
+        <FavsCard favs={favs.favs} zh={titles.zh} onOpen={f => setOpen({stay: f.stay, checkIn: f.checkIn, checkOut: f.checkOut})} onRemove={favs.remove} onUpdate={favs.update}/>
         <Card>
           <div className="card-heading"><b>采集记录</b><span>保存在服务器</span></div>
           {(jobs.data ?? []).map(j => <button key={j.id} className={`stays-run ${j.id === jobId ? 'active' : ''}`} onClick={() => { setJobId(j.id); setFilters(f => ({...f, check_out: j.query.check_outs[0] ?? ''})); setPage(0); }}>
@@ -259,62 +275,101 @@ export function StaysWorkbench() {
   </main>;
 }
 
-/** Saved stays: price changes since saving, a comparison table and one route through them all. */
-function FavsCard({favs, zh, onOpen, onRemove}: {favs: StayFav[]; zh: Record<string, string>; onOpen: (f: StayFav) => void; onRemove: (id: string) => void}) {
+/** Saved stays: status, stars and notes, price changes since saving, a verdict, CSV and one route through them all. */
+function FavsCard({favs, zh, onOpen, onRemove, onUpdate}: {favs: StayFav[]; zh: Record<string, string>; onOpen: (f: StayFav) => void; onRemove: (id: string) => void;
+  onUpdate: (id: string, body: {note?: string; status?: 'todo' | 'liked' | 'out'; score?: number}) => void}) {
   const [compare, setCompare] = useState(false);
-  const night = (f: StayFav) => f.last_per_night ?? (f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0])?.per_night ?? null;
-  const located = favs.filter(f => f.stay.lat && f.stay.lon);
+  const [showOut, setShowOut] = useState(false);
+  const [editing, setEditing] = useState('');
+  const priceOf = (f: StayFav) => f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0];
+  const night = (f: StayFav) => f.last_per_night ?? priceOf(f)?.per_night ?? null;
+  const active = favs.filter(f => f.status !== 'out');
+  const shown = showOut ? favs : active;
+  const outCount = favs.length - active.length;
+  const located = active.filter(f => f.stay.lat && f.stay.lon);
   const route = located.length ? `https://www.google.com/maps/dir/?${new URLSearchParams({api: '1', travelmode: 'transit',
     destination: `${located.at(-1)!.stay.lat},${located.at(-1)!.stay.lon}`,
     ...(located.length > 1 ? {waypoints: located.slice(0, -1).slice(0, 9).map(f => `${f.stay.lat},${f.stay.lon}`).join('|')} : {})}).toString()}` : '';
-  const prices = favs.map(night).filter((n): n is number => n != null);
+  const prices = active.map(night).filter((n): n is number => n != null);
   const cheapest = prices.length ? Math.min(...prices) : null;
-  const dists = favs.map(f => f.stay.station_m).filter((n): n is number => n != null);
+  const dists = active.map(f => f.stay.station_m).filter((n): n is number => n != null);
   const nearest = dists.length > 1 ? Math.min(...dists) : null;
-  const ratings = favs.map(f => f.stay.rating).filter((n): n is number => n != null);
+  const ratings = active.map(f => f.stay.rating).filter((n): n is number => n != null);
   const top = ratings.length > 1 ? Math.max(...ratings) : null;
   const title = (f: StayFav) => zh[f.stay.name] || stayTitleZh(f.stay);
+  const items: DecideItem[] = favs.map(f => ({id: f.id, stay: f.stay, price: priceOf(f) && {...priceOf(f)!, per_night: night(f) ?? priceOf(f)!.per_night},
+    status: f.status, score: f.score, note: f.note, gone: f.gone}));
+  const v = stayVerdict(items);
+  const nameOf = (id: string) => { const f = favs.find(x => x.id === id); return f ? title(f) : id; };
+  const csv = () => downloadText(`日租收藏对比-${new Date().toISOString().slice(0, 10)}.csv`, staysCsv(items, s => zh[s.name] || stayTitleZh(s)));
   return <Card>
-    <div className="card-heading"><b><Heart size={14}/> 我的收藏</b><span>{favs.length ? `${favs.length} 套 · 降价或下架会提醒` : '点房源上的心收藏'}</span></div>
-    {favs.map(f => {
+    <div className="card-heading"><b><Heart size={14}/> 我的收藏</b><span>{favs.length ? `${active.length} 套在考虑 · 降价或下架会提醒` : '点房源上的心收藏'}</span></div>
+    {shown.map(f => {
       const n = night(f);
       const diff = f.saved_per_night != null && n != null ? n - f.saved_per_night : 0;
-      return <div key={f.id} className="stays-run st-fav">
-        <button type="button" className="st-fav-open" onClick={() => onOpen(f)}>
-          <b>{title(f)}</b>
-          <small>{platformLabel(f.stay.platform)} · {n != null ? `${rm(n)} / 晚` : '—'}{n != null && n === cheapest && favs.length > 1 ? ' · 最便宜' : ''} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{f.stay.station ? ` · ${f.stay.station} ${f.stay.station_m} 米` : ''}</small>
-          {f.gone ? <small className="stays-error">最近一次采集查不到了，可能已被订走</small>
-            : Math.abs(diff) >= 1 ? <small className={diff < 0 ? 'settings-ok' : 'stays-hint'}>{diff < 0 ? `比收藏时便宜 RM ${Math.round(-diff)}` : `比收藏时贵 RM ${Math.round(diff)}`}</small> : null}
-        </button>
+      const notes = f.note ? f.note.split(/[，,、]\s*/).filter(Boolean) : [];
+      return <div key={f.id} className={`stays-run st-fav ${f.status === 'out' ? 'out' : ''}`}>
+        <div className="st-fav-main">
+          <button type="button" className="st-fav-open" onClick={() => onOpen(f)}>
+            <b>{f.status === 'liked' ? '★ ' : ''}{title(f)}</b>
+            <small>{platformLabel(f.stay.platform)} · {n != null ? `${rm(n)} / 晚` : '—'}{n != null && n === cheapest && active.length > 1 ? ' · 最便宜' : ''} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{f.stay.station ? ` · ${f.stay.station} ${f.stay.station_m} 米` : ''}</small>
+            {f.gone ? <small className="stays-error">最近一次采集查不到了，可能已被订走</small>
+              : Math.abs(diff) >= 1 ? <small className={diff < 0 ? 'settings-ok' : 'stays-hint'}>{diff < 0 ? `比收藏时便宜 RM ${Math.round(-diff)}` : `比收藏时贵 RM ${Math.round(diff)}`}</small> : null}
+          </button>
+          <div className="st-fav-tools">
+            {(['todo', 'liked', 'out'] as const).map(st => <button key={st} type="button" className={`chip mini ${(f.status ?? 'todo') === st ? 'chip-on' : ''}`} onClick={() => onUpdate(f.id, {status: st})}>{FAV_STATUS[st]}</button>)}
+            <span className="st-stars" aria-label="我的评分">{[1, 2, 3, 4, 5].map(k => <button key={k} type="button" aria-label={`${k} 星`} className={(f.score ?? 0) >= k ? 'on' : ''} onClick={() => onUpdate(f.id, {score: f.score === k ? 0 : k})}>★</button>)}</span>
+            <button type="button" className="chip mini" onClick={() => setEditing(editing === f.id ? '' : f.id)}>笔记{notes.length ? ` ${notes.length}` : ''}</button>
+          </div>
+          {notes.length > 0 && editing !== f.id && <div className="vw-chips">{notes.map(t => <span key={t} className="chip mini">{t}</span>)}</div>}
+          {editing === f.id && <div className="st-note-edit">
+            <div className="vw-chips">{STAY_QUICK_NOTES.map(t => <button key={t} type="button" className={`chip mini ${notes.includes(t) ? 'chip-on' : ''}`}
+              onClick={() => onUpdate(f.id, {note: (notes.includes(t) ? notes.filter(x => x !== t) : [...notes, t]).join('，')})}>{t}</button>)}</div>
+            <input defaultValue={f.note} placeholder="自己写笔记，回车保存" onKeyDown={e => { if (e.key === 'Enter') { onUpdate(f.id, {note: (e.target as HTMLInputElement).value}); setEditing(''); } }}/>
+          </div>}
+        </div>
         <button className="icon-btn" aria-label="取消收藏" onClick={() => onRemove(f.id)}><Trash2 size={14}/></button>
       </div>;
     })}
-    {favs.length > 1 && <button type="button" className="btn btn-ghost st-route" onClick={() => setCompare(!compare)}>{compare ? '收起对比' : `对比这 ${favs.length} 套`}</button>}
+    {outCount > 0 && <button type="button" className="stays-link-btn st-route" onClick={() => setShowOut(!showOut)}>{showOut ? '隐藏已淘汰' : `显示已淘汰（${outCount}）`}</button>}
+    {v && active.length > 1 && <div className="st-verdict">
+      <b>帮你拿主意</b>
+      <p>综合推荐：<button type="button" className="stays-link-btn" onClick={() => onOpen(favs.find(f => f.id === v.best.id)!)}>{nameOf(v.best.id)}</button></p>
+      <small>最便宜：{nameOf(v.cheapest.id)} · 离地铁最近：{nameOf(v.nearest.id)}</small>
+      {v.risks.length > 0 && <small className="stays-hint">要先确认：{v.risks.slice(0, 4).map(r => `${nameOf(r.id).slice(0, 12)}（${r.text}）`).join('；')}</small>}
+    </div>}
+    {active.length > 1 && <button type="button" className="btn btn-ghost st-route" onClick={() => setCompare(!compare)}>{compare ? '收起对比' : `对比这 ${active.length} 套`}</button>}
+    {favs.length > 0 && <button type="button" className="btn btn-ghost st-route" onClick={csv}><Download size={13}/> 导出对比表（CSV）</button>}
     {located.length > 0 && <a className="btn btn-ghost st-route" href={route} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图串起收藏的房源{located.length > 10 ? '（前 10 套）' : ''}</a>}
-    {!favs.length && <small className="stays-hint">收藏后可以在这里对比价格、一次性导航过去看；之后的采集如果降价或下架，会在“提醒”里告诉你（接了 Telegram 也会推送）。</small>}
+    {!favs.length && <small className="stays-hint">收藏后可以标“满意/淘汰”、打星、记笔记，对比价格，一次性导航过去；之后的采集如果降价或下架，会在“提醒”里告诉你（接了 Telegram 也会推送）。</small>}
     {compare && <div className="vw-overlay" onClick={() => setCompare(false)}><div className="st-compare" onClick={e => e.stopPropagation()}>
-      <div className="card-heading"><b>收藏对比</b><button type="button" className="btn btn-ghost" onClick={() => setCompare(false)}>关闭</button></div>
+      <div className="card-heading"><b>收藏对比</b><span><button type="button" className="btn btn-ghost" onClick={csv}><Download size={13}/> CSV</button> <button type="button" className="btn btn-ghost" onClick={() => setCompare(false)}>关闭</button></span></div>
+      {v && <p className="st-verdict-line">综合推荐 <b>{nameOf(v.best.id)}</b>；最便宜 {nameOf(v.cheapest.id)}；离地铁最近 {nameOf(v.nearest.id)}。</p>}
       <div className="data-table-wrap"><table className="data-table vw-compare">
-        <thead><tr><th>房源</th><th>每晚</th><th>总价</th><th>房型</th><th>地铁</th><th>评分</th><th>取消 / 预付</th><th>日期</th></tr></thead>
-        <tbody>{favs.map(f => {
-          const p = f.stay.prices[f.checkOut] ?? Object.values(f.stay.prices)[0];
+        <thead><tr><th>房源</th><th>每晚</th><th>总价（含旅游税估算）</th><th>房型</th><th>地铁</th><th>评分</th><th>取消 / 预付</th><th>我的</th><th>风险</th></tr></thead>
+        <tbody>{active.map(f => {
+          const p = priceOf(f);
           const n = night(f);
+          const risks = stayTags(f.stay).filter(t => t.tone === 'risk');
           return <tr key={f.id}>
-            <td><button type="button" className="stays-link-btn" onClick={() => { setCompare(false); onOpen(f); }}><b>{title(f)}</b></button><br/><small className="stays-hint">{platformLabel(f.stay.platform)}{f.gone ? ' · 已查不到' : ''}</small></td>
+            <td><button type="button" className="stays-link-btn" onClick={() => { setCompare(false); onOpen(f); }}><b>{title(f)}</b></button><br/><small className="stays-hint">{platformLabel(f.stay.platform)} · {f.checkIn.slice(5)} → {f.checkOut.slice(5)}{f.gone ? ' · 已查不到' : ''}</small></td>
             <td className={n != null && n === cheapest ? 'best' : ''}>{n != null ? rm(n) : '—'}</td>
-            <td>{p ? `${rm(p.total)}（${p.nights} 晚）` : '—'}</td>
+            <td>{p ? `${rm(p.total)} → ${rm(totalWithTax(p).total)}（${p.nights} 晚）` : '—'}</td>
             <td>{f.stay.bedrooms ?? '?'} 房{f.stay.beds ? ` ${f.stay.beds} 床` : ''}{f.stay.bathrooms ? ` ${f.stay.bathrooms} 卫` : ''}</td>
             <td className={nearest != null && f.stay.station_m === nearest ? 'best' : ''}>{f.stay.station ? `${f.stay.station} · 步行 ${f.stay.walk_min} 分钟` : '3 公里内无站'}</td>
             <td className={top != null && f.stay.rating === top ? 'best' : ''}>{f.stay.rating ? `${f.stay.rating.toFixed(1)}（${f.stay.reviews ?? 0} 条）` : '暂无'}</td>
             <td>{f.stay.free_cancellation ? '可免费取消' : '不确定'} · {f.stay.no_prepayment ? '无需预付' : '需预付'}</td>
-            <td>{f.checkIn.slice(5)} → {f.checkOut.slice(5)}</td>
+            <td>{FAV_STATUS[f.status ?? 'todo']}{f.score ? ` · ${'★'.repeat(f.score)}` : ''}{f.note ? <><br/><small className="stays-hint">{f.note}</small></> : null}</td>
+            <td>{risks.length ? <small className="st-risk-text">{risks.map(r => r.text).join('、')}</small> : <small className="settings-ok">无明显风险</small>}</td>
           </tr>;
         })}</tbody>
       </table></div>
-      <p className="stays-hint">绿色是最便宜、离地铁最近、评分最高的。</p>
+      <p className="stays-hint">绿色是最便宜、离地铁最近、评分最高的。综合推荐按价格、步行距离、评分和你打的星算；淘汰的不参与。旅游税按外国游客每晚 RM10 估算。</p>
     </div></div>}
   </Card>;
 }
+
+const FAV_STATUS: Record<string, string> = {todo: '待定', liked: '满意', out: '淘汰'};
 
 /** Fuller details through the official providers, within a budget the user sets. */
 function DetailCard({jobId, onDone}: {jobId: string; onDone: () => void}) {
@@ -362,7 +417,7 @@ function JobPanel({job}: {job: Job}) {
   </Card>;
 }
 
-function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen}: {stay: Stay; checkOut: string; checkIn: string; zh?: string; saved: boolean; onSave: () => void; onOpen: () => void}) {
+function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median}: {stay: Stay; checkOut: string; checkIn: string; zh?: string; saved: boolean; onSave: () => void; onOpen: () => void; median?: number}) {
   const [copied, setCopied] = useState('');
   const [i, setI] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
@@ -389,6 +444,7 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen}: {stay
         {s.station && <span><Train size={13}/> {s.station_line} {s.station} · {s.station_m} 米（步行约 {s.walk_min} 分钟）</span>}
       </small>
       {price && <div className="stay-price">{rm(price.per_night)} <span className="psf">/ 晚 · {nightsBetween(checkIn, price.check_out)} 晚共 {rm(price.total)}</span></div>}
+      {price && <small className="stays-hint">加旅游税约 {rm(totalWithTax(price).total)}（外国游客每晚 RM10）</small>}
       {others.map(p => <small key={p.check_out} className="stays-hint">{p.check_out.slice(5)} 退房：{rm(p.per_night)} / 晚</small>)}
       <div className="badge-row">
         {s.rating ? <Badge tone="blue">{s.rating.toFixed(1)} / 10{s.reviews ? ` · ${s.reviews} 条评价` : ''}</Badge> : null}
@@ -397,6 +453,7 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen}: {stay
         {s.group && <Badge tone={s.cheapest_in_group ? 'green' : 'amber'}>{s.cheapest_in_group ? '同楼最便宜' : '别的平台更便宜'} · {s.group_platforms.map(platformLabel).join(' / ')}</Badge>}
         {[...new Set(s.tags.map(tagLabel).filter((t): t is string => !!t))].slice(0, 2).map(t => <Badge key={t}>{t}</Badge>)}
       </div>
+      <div className="st-tags">{stayTags(s, {median, perNight: price?.per_night}).slice(0, 5).map(t => <span key={t.text} className={`st-tag ${t.tone}`}>{t.text}</span>)}</div>
       <div className="stays-card-links">
         <button className="source-link stays-link-btn" onClick={onOpen}>看详情</button>
         <button className="source-link stays-link-btn" onClick={async () => setCopied(await contactHost(stayInquiry({name: s.name, checkIn, checkOut: price?.check_out ?? checkOut, guests: Math.max(2, (s.bedrooms ?? 1) * 2), station: s.station, asks: DEFAULT_STAY_ASKS}), contactUrl(s, checkIn, price?.check_out ?? checkOut)) ? '话术已复制，登录平台后粘贴发送' : '请在详情里手动复制话术')}><MessageCircle size={12}/> 联系房东</button>

@@ -1,12 +1,13 @@
 'use client';
 import {useEffect, useState} from 'react';
 import dynamic from 'next/dynamic';
-import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, MessageCircle, Navigation, Ruler, Train, X} from 'lucide-react';
+import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, Maximize2, MessageCircle, ShieldAlert, Navigation, Ruler, Train, X} from 'lucide-react';
 import {Badge} from '@/components/ui/primitives';
 import {safeUrl} from '@/lib/homes/types';
 import {tagLabel} from '@/lib/i18n';
 import {contactUrl, stayAsItem, stayUrl, useTranslatedTexts, type StayDetail} from '@/lib/stays/extra';
 import {platformLabel, type Stay} from '@/lib/stays/types';
+import {STAY_SCAM_TIPS, stayTags, totalWithTax} from '@/lib/stays/decide';
 import {CONTACT_HINT, DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh, titleTags} from '@/lib/stays/zh';
 
 const ListingMap = dynamic(() => import('@/components/viewing/listing-map'), {ssr: false, loading: () => <div className="vw-map-small">地图加载中…</div>});
@@ -25,6 +26,7 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
   stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void; detail?: StayDetail;
 }) {
   const [i, setI] = useState(0);
+  const [full, setFull] = useState(false);
   const [asks, setAsks] = useState(DEFAULT_STAY_ASKS);
   const [guests, setGuests] = useState(Math.max(2, (s.bedrooms ?? 1) * 2));
   const price = s.prices[checkOut] ?? Object.values(s.prices)[0];
@@ -32,12 +34,16 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
   const [text, setText] = useState('');
   useEffect(() => { setText(stayInquiry({name: s.name, checkIn, checkOut: price?.check_out ?? checkOut, guests, station: s.station, asks})); }, [s.name, checkIn, checkOut, price?.check_out, guests, s.station, asks]);
   const [note, setNote] = useState('');
+  const photos = s.photos.map(p => safeUrl(p)).filter((p): p is string => !!p);
   useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { if (full) setFull(false); else onClose(); }
+      if (full && photos.length > 1 && e.key === 'ArrowRight') setI(k => (k + 1) % photos.length);
+      if (full && photos.length > 1 && e.key === 'ArrowLeft') setI(k => (k + photos.length - 1) % photos.length);
+    };
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
-  }, [onClose]);
-  const photos = s.photos.map(p => safeUrl(p)).filter((p): p is string => !!p);
+  }, [onClose, full, photos.length]);
   const tags = [...new Set([...titleTags(s.name, 4), ...s.tags.map(tagLabel).filter((t): t is string => !!t)])].slice(0, 6);
   const url = stayUrl(s, checkOut);
   const contact = async () => setNote(await contactHost(text, contactUrl(s, checkIn, price?.check_out ?? checkOut))
@@ -48,7 +54,8 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
     <aside className="vw-drawer st-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
       <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
       <div className="st-gallery">
-        {photos.length ? <img src={photos[i]} alt="" referrerPolicy="no-referrer"/> : <div className="st-gallery-none">暂无照片</div>}
+        {photos.length ? <img src={photos[i]} alt="" referrerPolicy="no-referrer" onClick={() => setFull(true)}/> : <div className="st-gallery-none">暂无照片</div>}
+        {photos.length > 0 && <button type="button" className="st-full-btn" onClick={() => setFull(true)}><Maximize2 size={13}/> 全屏看图</button>}
         {photos.length > 1 && <>
           <button type="button" aria-label="上一张" className="stays-nav left" onClick={() => setI((i + photos.length - 1) % photos.length)}><ChevronLeft size={18}/></button>
           <button type="button" aria-label="下一张" className="stays-nav right" onClick={() => setI((i + 1) % photos.length)}><ChevronRight size={18}/></button>
@@ -82,8 +89,9 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
           {s.free_cancellation === false && <span className="warn">不可免费取消</span>}
           {s.group && <span className={s.cheapest_in_group ? 'ok' : 'warn'}>{s.cheapest_in_group ? '同楼同户型里最便宜' : '别的平台有更便宜的同楼房源'}（{s.group_platforms.map(platformLabel).join('、')}）</span>}
         </div>
+        <div className="st-tags">{stayTags(s).map(t => <span key={t.text} className={`st-tag ${t.tone}`}>{t.text}</span>)}</div>
         {tags.length > 0 && <div className="vw-chips">{tags.map(t => <span key={t} className="chip">{t}</span>)}</div>}
-        <p className="stays-hint">价格含平台标示的税费；外国游客另付旅游税 RM10 / 房 / 晚（平台结账时代收）。具体以平台页面为准。</p>
+        {price && <div className="st-total"><b>预计总花费 {rm(totalWithTax(price).total)}</b><span>房费 {rm(price.total)}（{price.nights} 晚，含平台标示的税费）+ 旅游税约 {rm(totalWithTax(price).tax)}（外国游客每晚 RM10，马来西亚人免）。押金、清洁费若另收，以平台结账页为准。</span></div>}
 
         <DetailSection stay={s} detail={detail}/>
 
@@ -111,8 +119,18 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
           {note && <p className="settings-ok">{note}</p>}
           <small className="stays-hint">这类平台房源不公开房东电话，所以没有 WhatsApp 按钮。</small>
         </div>
+        <details className="st-scam"><summary><ShieldAlert size={14}/> 防骗提醒</summary><ul>{STAY_SCAM_TIPS.map(t => <li key={t}>{t}</li>)}</ul></details>
       </div>
     </aside>
+    {full && photos.length > 0 && <div className="st-lightbox" onClick={e => { e.stopPropagation(); setFull(false); }}>
+      <img src={photos[i]} alt="" referrerPolicy="no-referrer" onClick={e => e.stopPropagation()}/>
+      <button type="button" className="vw-close" aria-label="关闭全屏" onClick={e => { e.stopPropagation(); setFull(false); }}><X size={20}/></button>
+      {photos.length > 1 && <>
+        <button type="button" aria-label="上一张" className="stays-nav left" onClick={e => { e.stopPropagation(); setI((i + photos.length - 1) % photos.length); }}><ChevronLeft size={22}/></button>
+        <button type="button" aria-label="下一张" className="stays-nav right" onClick={e => { e.stopPropagation(); setI((i + 1) % photos.length); }}><ChevronRight size={22}/></button>
+      </>}
+      <span className="stays-count">{i + 1}/{photos.length} · 左右键翻页，Esc 退出</span>
+    </div>}
   </div>;
 }
 

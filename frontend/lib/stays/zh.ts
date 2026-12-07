@@ -97,6 +97,7 @@ export const STAY_QUESTIONS = [
   {id: 'checkin', zh: '怎么入住？自助密码锁还是要见面拿钥匙？', en: 'How does check-in work: self check-in or key handover?'},
   {id: 'deposit', zh: '要交押金吗？多少？怎么退？', en: 'Is there a security deposit? How much, and how is it refunded?'},
   {id: 'parking', zh: '有车位吗？要另外付钱吗？', en: 'Is parking available, and is it extra?'},
+  {id: 'video', zh: '能发一段房间的实拍视频吗（客厅、卧室、浴室和窗外）？', en: 'Could you send a short real video of the unit (living room, bedrooms, bathroom and the view)?'},
   {id: 'visitor', zh: '大楼访客要登记吗？泳池、健身房能用吗？', en: 'Do visitors need to register at the building? Can we use the pool and gym?'},
 ];
 export const DEFAULT_STAY_ASKS = ['avail', 'early', 'walk', 'checkin'];

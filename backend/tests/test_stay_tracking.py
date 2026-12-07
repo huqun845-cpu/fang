@@ -228,5 +228,7 @@ def test_favorites_api(api, tmp_path, monkeypatch):
     assert r.status_code == 201 and r.json()["saved_per_night"] == 250
     assert client.post("/api/v1/stays/favorites", json={**body, "listing_id": "x"}).status_code == 404
     assert client.patch("/api/v1/stays/favorites/airbnb:7", json={"note": "周六看"}).json()["note"] == "周六看"
+    f = client.patch("/api/v1/stays/favorites/airbnb:7", json={"status": "liked", "score": 4}).json()
+    assert f["status"] == "liked" and f["score"] == 4 and f["note"] == "周六看"
     assert client.delete("/api/v1/stays/favorites/airbnb:7").status_code == 204
     assert client.get("/api/v1/stays/favorites").json() == []
