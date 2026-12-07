@@ -529,11 +529,13 @@ async def homes_loop(session_factory: SessionFactory, fetcher_factory: Callable[
             fetch = fetcher_factory()
             c = cfg()
             if fetch:
+                from app.core.config import free_fetches
                 from app.core.credits import credits_ok
 
                 with session_factory() as db:
                     kinds = due_kinds(db, c["full_hours"], c["fresh_minutes"])
-                if kinds and not await credits_ok():
+                # A self-hosted Firecrawl spends no credits, so only official scraping is held back.
+                if kinds and not free_fetches() and not await credits_ok():
                     kinds = []
                 for kind in kinds:
                     await run_sweep(session_factory, fetch, kind=kind, cities=c["cities"],

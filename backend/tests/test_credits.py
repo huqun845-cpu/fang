@@ -29,3 +29,37 @@ def test_pause_below_minimum_and_warn_once(monkeypatch):
     assert asyncio.run(credits.credits_ok("k", send)) is True
     monkeypatch.setattr(credits, "remaining_credits", unknown)
     assert asyncio.run(credits.credits_ok("k", send)) is True  # unknown never blocks
+
+
+def test_self_hosted_scraping_does_not_switch_off_the_guard(monkeypatch):
+    """Short stays always spend official credits, so the check must still run."""
+    from app.core.config import settings
+
+    asked: list[str] = []
+
+    class Resp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"data": {"remainingCredits": 1023}}
+
+    class Client:
+        def __init__(self, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers):
+            asked.append(url)
+            return Resp()
+
+    monkeypatch.setattr(settings, "firecrawl_scrape_url", "http://firecrawl:3002/v2/scrape")
+    monkeypatch.setattr(credits.httpx, "AsyncClient", Client)
+    credits._state.update(at=0.0, key="", value=None)
+    assert asyncio.run(credits.remaining_credits("fc-key")) == 1023 and asked
+    assert asyncio.run(credits.remaining_credits("")) is None

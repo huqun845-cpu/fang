@@ -17,8 +17,13 @@ _state: dict = {"at": 0.0, "key": "", "value": None, "warned": None}
 
 
 async def remaining_credits(key: str) -> int | None:
-    """Remaining credits, or None when unknown (no key, self-hosted Firecrawl, network error)."""
-    if not key or settings.firecrawl_scrape_url != "https://api.firecrawl.dev/v2/scrape":
+    """Remaining official credits, or None when unknown (no key, network error).
+
+    This is asked whenever there is an official key, whatever FIRECRAWL_SCRAPE_URL says: short stays
+    always run on the official API, so pointing scraping at a self-hosted Firecrawl must not switch
+    the guard off. Callers that only scrape through the self-hosted copy skip the check themselves.
+    """
+    if not key:
         return None
     now = time.monotonic()
     if _state["key"] == key and now - _state["at"] < CACHE_S:
