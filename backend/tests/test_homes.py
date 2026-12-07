@@ -172,6 +172,7 @@ def test_stay_answer_warns_about_tourism_tax_and_selangor_fee():
               bedrooms=2, address="Jalan 14/1, Petaling Jaya", prices={"2026-12-11": price})
     items, total, answer = ask.stays_answer(ask.parse("日租两房每晚300"), [pj], 5)
     assert total == 1 and items[0]["extra_fees"]["local_fee"] == 5
+    assert (items[0]["total"], items[0]["nights"], items[0]["lat"]) == (600, 3, 3.1)
     assert "旅游税 RM10/晚" in answer and "雪兰莪可持续费 RM5/晚" in answer and "约 RM45" in answer
 
 

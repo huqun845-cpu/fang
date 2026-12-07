@@ -10,6 +10,8 @@ export type HomeItem = {
   extra_fees?: {tourism_tax_foreigners: number; local_fee: number; local_fee_name: string};
   per_night?: number | null; auction_date?: string | null; auction_estimate?: string | null; furnishing?: string | null; station_m?: number | null; photos?: string[]; rating?: number | null; station?: string | null; walk_min?: number | null; photo?: string | null;
   key?: string; phone?: string | null; videos?: HomeVideo[]; match?: Match; lat?: number | null; lon?: number | null; station_line?: string | null;
+  total?: number | null; nights?: number | null; reviews?: number | null; beds?: number | null; size_sqm?: number | null;
+  free_cancellation?: boolean | null; no_prepayment?: boolean | null; also_on?: string[];
 };
 export type AskParsed = {deal: 'rent' | 'buy' | 'stay'; city: string; bedrooms: number | null; min_price: number | null; max_price: number | null};
 export type AskResult = {query: string; parsed: AskParsed; understood: string; tags?: AskTag[]; stay_dates?: {check_in: string; check_out: string; have: boolean; running_job: string | null}; answer: string; total: number; items: HomeItem[]; took_ms: number};

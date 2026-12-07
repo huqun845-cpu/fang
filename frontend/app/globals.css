@@ -114,3 +114,52 @@ body{background:#f4f6fb}
 .vw-match{position:absolute;top:54px;right:10px;border-radius:999px;padding:3px 9px;font-size:12px;font-weight:800;color:#fff;box-shadow:0 2px 8px #0003}.vw-match.hi{background:#12a150}.vw-match.mid{background:#e38b06}.vw-match.lo{background:#8a94a6}
 .vw-fit{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.vw-fit span{font-size:11px;border-radius:6px;padding:2px 6px;font-weight:600}.vw-fit .ok{background:#e6f6ec;color:#11804a}.vw-fit .warn{background:#fff1e0;color:#b4610a}
 @media (max-width:640px){.vw-stay-dates{font-size:12px}.vw-stay-dates input{padding:6px 8px}}
+/* Juniper 地图优先风格（用户 2026-12-07 选定）：白色紧凑顶栏，列表与大地图分屏 */
+.vw-page{max-width:1680px}
+.vw-hero{background:#fff;color:var(--ink);border:1px solid var(--line);box-shadow:0 4px 18px #17243a0d;padding:18px 22px 16px;border-radius:18px;margin-bottom:14px;display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px;align-items:end}
+.vw-hero:after{display:none}
+.vw-hero>*{grid-column:1}
+.vw-hero .vw-stats{grid-column:2;grid-row:1/span 5;align-self:center;margin:0;flex-wrap:nowrap}
+.vw-hero-text{max-width:none}.vw-hero h1{font-size:22px;margin:8px 0 2px}.vw-hero p{color:var(--muted);font-size:12.5px}
+.vw-eyebrow{background:#eef3ff;border-color:#d9e3ff;color:var(--blue)}
+.vw-mode{background:#f1f4f9;margin:12px 0 0}.vw-mode button{color:#5f6d84}.vw-mode button.on{background:#17243a;color:#fff}
+.vw-search{max-width:none;margin-top:10px;border:1.5px solid #dfe5ef;box-shadow:0 6px 18px #17243a12;border-radius:14px}
+.vw-search:focus-within{border-color:var(--blue);box-shadow:0 0 0 4px #315efb1f}
+.vw-stay-dates{color:var(--ink)}.vw-stay-dates input,.vw-stay-dates select{border:1px solid #dfe5ef;background:#f8fafd}
+.vw-examples button{border-color:#e3e8f1;background:#f6f8fc;color:#46536a}.vw-examples button:hover{background:#eaf0ff;color:var(--blue);border-color:#cdd9ff}
+.vw-stats div{background:#f6f8fc;border-color:#e8edf5;min-width:104px}.vw-stats b{color:var(--ink)}.vw-stats span{color:var(--muted)}
+@media(min-width:961px){
+ .vw-split{grid-template-columns:minmax(0,1fr) minmax(440px,48%);gap:16px}
+ .vw-grid{grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+ .vw-side-map{top:72px;height:calc(100vh - 88px)}
+ .vw-side-inner{border-radius:18px;box-shadow:0 8px 28px #17243a14}
+}
+@media(min-width:1500px){.vw-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:1180px){.vw-hero{grid-template-columns:1fr}.vw-hero .vw-stats{grid-column:1;grid-row:auto;margin-top:12px}}
+@media(max-width:960px){.vw-hero{padding:14px 14px 12px}.vw-hero h1{font-size:19px}.vw-examples{margin-right:-14px}}
+/* 日租搜索条（参考 Agoda/Booking/Trip.com：日期带星期、几晚、快捷日期） */
+.vw-stay-bar{display:flex;flex-wrap:wrap;align-items:stretch;gap:0;margin-top:10px;border:1.5px solid #dfe5ef;border-radius:14px;background:#fff;overflow:hidden}
+.vw-stay-bar .seg{display:flex;flex-direction:column;justify-content:center;padding:7px 14px;border-right:1px solid #e8edf5;min-width:150px;cursor:pointer}
+.vw-stay-bar .seg small{font-size:11px;color:var(--muted);font-weight:600}
+.vw-stay-bar .seg input,.vw-stay-bar .seg select{border:0;background:none;padding:2px 0;font:700 14px 'DM Sans';color:var(--ink);outline:0}
+.vw-stay-bar .seg em{font-style:normal;font-size:11px;color:var(--blue);font-weight:700}
+.vw-stay-bar .vw-nights{align-self:center;margin:0 -8px;z-index:1;background:#eef3ff;color:var(--blue);border-radius:999px;padding:3px 10px;font-size:12px;font-weight:800}
+.vw-quick-dates{display:flex;gap:6px;align-items:center;padding:8px 12px;flex-wrap:wrap}
+.vw-quick-dates button{border:1px solid #e3e8f1;background:#f6f8fc;color:#46536a;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;cursor:pointer}
+.vw-quick-dates button.on{background:#17243a;border-color:#17243a;color:#fff}
+/* 日租结果 */
+.st-filters{display:flex;flex-wrap:wrap;gap:7px;align-items:center;margin:4px 0 12px}
+.st-filters button{display:inline-flex;align-items:center;gap:5px;border:1px solid #dfe5ef;background:#fff;color:#33415a;border-radius:999px;padding:7px 13px;font-size:12.5px;font-weight:600;cursor:pointer}
+.st-filters button:hover{border-color:#17243a}.st-filters button.on{background:#17243a;border-color:#17243a;color:#fff}
+.st-sep{width:1px;height:22px;background:#e3e8f1;margin:0 4px}
+.st-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin:0 2px 12px}.st-head b{font:800 18px Manrope}.st-head span{font-size:12px;color:var(--muted);flex:1}
+.st-head select{border:1px solid #dfe5ef;border-radius:10px;padding:6px 10px;font-size:13px;background:#fff}
+.st-photo{width:100%;aspect-ratio:4/3;object-fit:cover;display:block;background:#eef2f8}.st-photo.none{display:flex;align-items:center;justify-content:center;color:#9aa6ba}
+.st-low{position:absolute;left:10px;bottom:10px;background:#12a150;color:#fff;border-radius:8px;padding:3px 8px;font-size:11px;font-weight:700}
+.st-top{display:flex;gap:8px;align-items:flex-start;justify-content:space-between}.st-top h3{margin:0}
+.st-rating{display:flex;flex-direction:column;align-items:flex-end;flex:none}.st-rating b{background:#1f3fbf;color:#fff;border-radius:8px 8px 8px 2px;padding:2px 7px;font-size:13px}.st-rating small{font-size:10.5px;color:var(--muted);margin-top:2px;white-space:nowrap}
+.st-perks{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}.st-perks span{font-size:11px;border-radius:6px;padding:2px 6px;background:#f1f4f9;color:#46536a;font-weight:600}.st-perks .ok{background:#e6f6ec;color:#11804a}.st-perks .warn{background:#fff1e0;color:#b4610a}
+.st-price{display:flex;flex-wrap:wrap;align-items:flex-end;gap:4px 10px;margin-top:10px;padding-top:10px;border-top:1px solid #eef1f6}.st-price b{font:800 19px Manrope;color:var(--ink)}.st-price span{font-size:12px;color:var(--muted)}.st-price small{font-size:12px;color:#46536a;flex:1}.st-price .btn{margin-left:auto;padding:7px 12px;font-size:12.5px}
+@media(max-width:960px){.vw-stay-bar .seg{min-width:0;flex:1 1 40%}.vw-stay-bar .vw-nights{display:none}.vw-quick-dates{flex-basis:100%;border-top:1px solid #e8edf5;overflow-x:auto;flex-wrap:nowrap}}
+.vw-hero .vw-mode{justify-self:start}
+.st-price small{white-space:nowrap}

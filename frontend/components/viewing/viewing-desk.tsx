@@ -7,7 +7,8 @@ import {
   Bell, Images, List, Map as MapIcon, MapPin, MessageCircle, Navigation, Phone, Route, Ruler, Search, Sofa,
   SlidersHorizontal, Sparkles, Star, Train, Video, View, X,
 } from 'lucide-react';
-import {AlertsCard, CollectionCard, StayAnswerCards} from '@/components/homes/ask-box';
+import {AlertsCard, CollectionCard} from '@/components/homes/ask-box';
+import {StayResults} from './stay-results';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {featureLabel, furnishingLabel} from '@/lib/i18n';
@@ -149,11 +150,14 @@ export function ViewingDesk() {
         <input aria-label="问题" value={text} onChange={e => setText(e.target.value)} placeholder={mode === 'stay' ? '区域或要求，比如：孟沙 近地铁 每晚300以内' : '比如：吉隆坡两房2500以内近地铁'}/>
         <button className="btn" type="submit">找房</button>
       </form>
-      {mode === 'stay' && <div className="vw-stay-dates">
-        <label><span>入住</span><input type="date" value={stayIn} min={isoDay(0)} onChange={e => { setStayIn(e.target.value); if (e.target.value >= stayOut) setStayOut(addDays(e.target.value, 1)); }}/></label>
-        <label><span>退房</span><input type="date" value={stayOut} min={addDays(stayIn, 1)} max={addDays(stayIn, 30)} onChange={e => setStayOut(e.target.value)}/></label>
-        <label><span>房数</span><select value={stayBeds} onChange={e => setStayBeds(e.target.value)}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 房</option>)}</select></label>
-        <b>{nights(stayIn, stayOut)} 晚</b>
+      {mode === 'stay' && <div className="vw-stay-bar">
+        <label className="seg"><small>入住</small><input type="date" value={stayIn} min={isoDay(0)} onChange={e => { setStayIn(e.target.value); if (e.target.value >= stayOut) setStayOut(addDays(e.target.value, 1)); }}/><em>{weekday(stayIn)}</em></label>
+        <span className="vw-nights">{nights(stayIn, stayOut)} 晚</span>
+        <label className="seg"><small>退房</small><input type="date" value={stayOut} min={addDays(stayIn, 1)} max={addDays(stayIn, 30)} onChange={e => setStayOut(e.target.value)}/><em>{weekday(stayOut)}</em></label>
+        <label className="seg"><small>整套</small><select value={stayBeds} onChange={e => setStayBeds(e.target.value)}>{[1, 2, 3, 4].map(n => <option key={n} value={n}>{n} 房 · 约 {n * 2} 人</option>)}</select></label>
+        <div className="vw-quick-dates">
+          {quickDates().map(([label, a, b]) => <button type="button" key={label} className={stayIn === a && stayOut === b ? 'on' : ''} onClick={() => { setStayIn(a); setStayOut(b); }}>{label}</button>)}
+        </div>
       </div>}
       <div className="vw-examples">
         {EXAMPLES.map(x => <button type="button" key={x} onClick={() => ask(x)}>{x}</button>)}
@@ -226,7 +230,7 @@ export function ViewingDesk() {
       </div>}
 
       {listings.error && !askQ && <p className="stays-error">{(listings.error as Error).message}</p>}
-      {r && r.parsed.deal === 'stay' && <StayAnswerCards items={r.items}/>}
+      {r && r.parsed.deal === 'stay' && <StayResults items={r.items} nights={r.stay_dates ? nights(r.stay_dates.check_in, r.stay_dates.check_out) : null}/>}
       {(!r || r.parsed.deal !== 'stay') && <div className={`vw-split ${mobileMap ? 'show-map' : ''}`}>
         <div className="vw-results">
           <div className="vw-results-head">
@@ -305,6 +309,17 @@ function Badges({item, compact}: {item: HomeItem; compact?: boolean}) {
   </div>;
 }
 
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+function weekday(d: string): string { const t = new Date(`${d}T00:00:00`); return isNaN(t.getTime()) ? '' : WEEK[t.getDay()]; }
+/** 今晚、本周末、下周末、住一周 — the shortcuts booking sites offer next to the date picker. */
+function quickDates(): [string, string, string][] {
+  const today = isoDay(0);
+  const dow = new Date(`${today}T00:00:00`).getDay();
+  const fri = (5 - dow + 7) % 7;
+  const thisFri = addDays(today, dow === 6 ? 0 : fri);
+  return [['今晚', today, addDays(today, 1)], ['本周末', thisFri, addDays(thisFri, dow === 6 ? 1 : 2)],
+    ['下周末', addDays(thisFri, 7), addDays(thisFri, 9)], ['住一周', today, addDays(today, 7)]];
+}
 function isoDay(offset: number): string {
   const d = new Date(Date.now() + 8 * 3600_000);  // Malaysia time
   d.setUTCDate(d.getUTCDate() + offset);

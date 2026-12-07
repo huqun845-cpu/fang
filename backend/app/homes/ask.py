@@ -508,7 +508,14 @@ def stays_answer(p: Parsed, stays: list, limit: int, db: Session | None = None
                       "per_night": price.per_night if price else None, "rating": s.rating,
                       "station": s.station, "walk_min": s.walk_min,
                       "photo": s.photos[0] if s.photos else None,
+                      "photos": s.photos[:6],
                       "nights": price.nights if price else None,
+                      "total": price.total if price else None,
+                      "lat": s.lat, "lon": s.lon, "area": s.area, "reviews": s.reviews,
+                      "beds": s.beds, "bathrooms": s.bathrooms, "size_sqm": s.size_sqm,
+                      "station_line": s.station_line, "station_m": s.station_m,
+                      "free_cancellation": s.free_cancellation, "no_prepayment": s.no_prepayment,
+                      "also_on": [x for x in s.group_platforms if x != s.platform],
                       "extra_fees": fees_for(s.address, s.name).as_dict(),
                       "price_pct_30d": stay_percentile(db, s.key, price.per_night) if price else None})
     if not found:
