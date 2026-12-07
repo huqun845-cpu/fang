@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import {AlertsCard, CollectionCard} from '@/components/homes/ask-box';
 import {StayResults} from './stay-results';
+import {AskPanel} from './ask-panel';
 import {useFeatures} from '@/lib/features';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
@@ -16,8 +17,8 @@ import {featureLabel, furnishingLabel} from '@/lib/i18n';
 import {CITY_OPTIONS} from '@/lib/search/criteria';
 import {EXAMPLES, STAY_EXAMPLES, safeUrl, type AskResult, type HomeItem, type HomeVideo} from '@/lib/homes/types';
 import {
-  CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
-  moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
+  STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed,
+  moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type FavStatus, type Favorite,
 } from '@/lib/viewing';
 
 const ListingMap = dynamic(() => import('./listing-map'), {ssr: false, loading: () => <div className="vw-leaflet vw-map-loading">地图加载中…</div>});
@@ -611,57 +612,6 @@ function MapPanel({favs, list, item, setItem, onOpen, onChat}: {favs: Favorite[]
       </div>
     </div>
   </div>;
-}
-
-function AskPanel({favs, deal, onChat, onGoList}: {favs: Favorite[]; deal: Deal; onChat: (i: HomeItem, ids?: string[]) => void; onGoList: () => void}) {
-  const [criteria, setCriteria] = useState<Criteria>({nodeposit: false, near: true, furnished: false, owner: false, phone: false});
-  const [ids, setIds] = useState<string[]>(['available', 'real', 'deposit', 'walk', 'access', 'viewing']);
-  const items = favs.filter(f => f.status !== 'out' && f.listing).map(f => f.listing!);
-  const ranked = items.map(item => ({item, m: matchScore(item, criteria)})).sort((a, b) => b.m.score - a.m.score || (a.item.price ?? 0) - (b.item.price ?? 0));
-  if (!items.length) return <Card><EmptyState title="先收藏几套房源" detail="收藏 2 套以上，这里会自动对比地铁距离、价格、入住前要准备的钱，并生成问房东的 WhatsApp 问题。"/><div className="vw-center"><button className="btn" onClick={onGoList}>去挑房源</button></div></Card>;
-  const cheapest = Math.min(...items.map(i => i.price ?? Infinity));
-  const known = items.filter(i => i.station_m != null);
-  const nearest = known.length >= 2 ? Math.min(...known.map(i => i.station_m!)) : null;  // only compare what we know
-  return <>
-    {items.length >= 2 && <Card>
-      <div className="card-heading"><b>看房对比</b><span>自动生成 · {items.length} 套</span></div>
-      <div className="data-table-wrap"><table className="data-table vw-compare">
-        <thead><tr><th>房源</th><th>价格</th>{deal === 'rent' && <th>入住前约需</th>}<th>房型</th><th>面积</th><th>地铁</th><th>家具</th><th>押金</th><th>电话</th></tr></thead>
-        <tbody>{items.map(i => <tr key={i.url}>
-          <td><b>{i.name}</b><br/><small className="stays-hint">{i.source}</small></td>
-          <td className={i.price === cheapest ? 'best' : ''}>{rm(i.price)}</td>
-          {deal === 'rent' && <td>{i.price ? rm(moveInCost(i.price)) : '—'}</td>}
-          <td>{i.bedrooms != null ? `${i.bedrooms} 房${i.bathrooms ? ` ${i.bathrooms} 卫` : ''}` : '房数待问'}</td>
-          <td>{i.size_sqft ? `${Math.round(i.size_sqft)} 平方尺` : '—'}</td>
-          <td className={nearest != null && i.station_m === nearest ? 'best' : ''}>{i.station_m != null ? `${i.station || i.station_line || '地铁站'} · 步行 ${i.walk_min ?? Math.max(1, Math.round(i.station_m / 80))} 分钟（${i.station_m} 米）` : '待补全'}</td>
-          <td>{furnishingLabel(i.furnishing) || '待问'}</td>
-          <td>{(i.features ?? []).includes('zero deposit') ? '免押金' : '待问'}</td>
-          <td>{i.phone ? '有' : '无'}</td>
-        </tr>)}</tbody>
-      </table></div>
-      <p className="stays-hint">绿色是这几套里最便宜的{nearest != null ? '，以及已知地铁距离里最近的' : ''}。天桥或有盖走廊、访客通行、押金方式这些房源页通常不写，已放进下面的问询清单。</p>
-    </Card>}
-
-    <Card>
-      <div className="card-heading"><b>WhatsApp 智能筛选问询台</b><span>按条件挑出最合适的房东</span></div>
-      <div className="stays-form-row">
-        <span className="stays-label">筛选条件</span>
-        {(Object.keys(CRITERIA_LABEL) as (keyof Criteria)[]).map(k => <button type="button" key={k} className={`chip ${criteria[k] ? 'chip-on' : ''}`} onClick={() => setCriteria({...criteria, [k]: !criteria[k]})}>{CRITERIA_LABEL[k]}</button>)}
-      </div>
-      <div className="stays-form-row vw-questions">
-        <span className="stays-label">要问的问题</span>
-        {QUESTIONS.map(q => <label key={q.id} className="deep-toggle"><input type="checkbox" checked={ids.includes(q.id)} onChange={() => setIds(ids.includes(q.id) ? ids.filter(x => x !== q.id) : [...ids, q.id])}/> {q.zh}</label>)}
-      </div>
-      <div className="vw-ask-list">
-        {ranked.map(({item, m}) => <div key={item.url} className="vw-ask-row">
-          <div><b>{item.name}</b><small className="stays-hint"> · {rm(item.price)}{item.station ? ` · ${item.station} ${item.station_m} 米` : ''}</small><br/>
-            <small>{m.total ? `符合 ${m.score}/${m.total}` : '未选条件'}{m.met.length ? `：${m.met.join('、')}` : ''}</small></div>
-          <button type="button" className="btn vw-wa" onClick={() => onChat(item, ids)}><MessageCircle size={13}/> {item.phone ? '生成话术并问询' : '生成话术'}</button>
-        </div>)}
-      </div>
-      <p className="stays-hint">点按钮后，右下角的 WhatsApp 浮窗会带上这位房东的电话和中英双语话术，确认后一键打开 WhatsApp 发送。没有公开电话的房源，可以复制话术到原帖里联系。</p>
-    </Card>
-  </>;
 }
 
 function ChatWidget({chat, setChat}: {chat: Chat | null; setChat: (c: Chat | null) => void}) {

@@ -175,4 +175,5 @@ class BackgroundTask(Base):
 
 
 from app.homes import models as home_models  # noqa: F401  (registers the rent/buy tables)
+from app.outreach import models as outreach_models  # noqa: F401  (WhatsApp inquiry tables)
 from app.stays import tracking_models  # noqa: F401  (registers the stay tracking tables)

@@ -12,6 +12,7 @@ from app.core.config import settings
 from app.db import SessionLocal
 from app.homes import routes as homes_routes
 from app.homes.sweep import homes_loop
+from app.outreach import routes as outreach_routes
 from app.stays import routes as stays_routes
 from app.stays import tracking_routes
 from app.stays.schedule import scheduler_loop
@@ -47,6 +48,7 @@ app.include_router(stays_routes.router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
 app.include_router(tracking_routes.router, prefix=settings.api_v1_prefix)
 app.include_router(homes_routes.router, prefix=settings.api_v1_prefix)
+app.include_router(outreach_routes.router, prefix=settings.api_v1_prefix)
 
 @app.get("/")
 def root():

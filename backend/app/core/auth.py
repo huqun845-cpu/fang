@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 COOKIE = "fang_session"
-OPEN_PATHS = ("/api/v1/auth/", "/api/v1/health")
+OPEN_PATHS = ("/api/v1/auth/", "/api/v1/health", "/api/v1/outreach/webhook")  # Meta calls the webhook; it checks its own signature
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 

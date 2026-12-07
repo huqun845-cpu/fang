@@ -5,6 +5,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Eye, KeyRound, Lock, Send} from 'lucide-react';
 import {apiFetch} from '@/lib/api/client';
 import {Badge, Card} from '@/components/ui/primitives';
+import {OutreachSettingsCards} from '@/components/stays/outreach-settings';
 
 interface KeyCheck {ok: boolean | null; remaining_credits?: number | null; detail?: string}
 interface Integrations {
@@ -80,6 +81,7 @@ export function KeySettings() {
     {status.data && <FeaturesCard firstTime={firstTime}/>}
     {status.data && <LoginCard firstTime={firstTime}/>}
     {status.data && <TelegramCard data={status.data} firstTime={firstTime}/>}
+    {status.data && <OutreachSettingsCards firstTime={firstTime}/>}
   </main>;
 }
 
