@@ -174,3 +174,22 @@ and every API call needs the session cookie: HttpOnly, SameSite=Lax, Secure over
 per-server secret tied to the login, so changing the username or password signs everyone out.
 Forgot the password? Delete the `login` entry in `data/secrets.json` in the API container to get back
 to login off with admin / 123456.
+
+## Development pipeline
+
+Every push and pull request runs `.github/workflows/ci.yml`:
+
+- **backend**: ruff and pytest. **frontend**: typecheck, vitest and `next build`.
+- **images**: builds the API and web Docker images the server runs.
+- **security**: `pip-audit` and `npm audit` (high and critical) on dependencies, and gitleaks on
+  the commits for leaked keys (`.gitleaks.toml` allows the fake values in tests).
+
+`.github/workflows/ai-review.yml`: Claude reviews a pull request when it opens or leaves draft,
+and answers comments that mention `@claude`. Add **one** repository secret under
+Settings → Secrets and variables → Actions: `ANTHROPIC_API_KEY` (a Console API key) or
+`CLAUDE_CODE_OAUTH_TOKEN` (run `claude setup-token` with a Claude subscription). Without it the job
+passes without reviewing. Dependabot (`.github/dependabot.yml`) opens weekly update pull requests.
+
+Deploying: the server checks `feat/listing-collector-frontend` every 5 minutes and rebuilds only a
+commit whose GitHub checks all passed, backing up the database first and rolling back if the new
+version does not start. GitHub holds no deploy keys.
