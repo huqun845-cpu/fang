@@ -81,6 +81,13 @@ def ask(db: DB, q: str = Query(..., min_length=1, max_length=300),
     return ask_mod.answer(db, q, stays, limit)
 
 
+@router.get("/homes/stations")
+def stations():
+    """Every rail stop with its line, for drawing on the map."""
+    from app.stays.geo import stations as all_stations
+    return [{"line": st.line, "name": st.name, "lat": st.lat, "lon": st.lon} for st in all_stations()]
+
+
 @router.get("/homes/listings")
 def listings(db: DB, q: str = "", city: str = "kl", deal: str = Query("rent", pattern="^(rent|buy)$"),
              bedrooms: int | None = None, min_price: int | None = None, max_price: int | None = None,

@@ -44,3 +44,8 @@ def test_favorites_flow(client, session_factory):
     assert len(listed) == 1 and listed[0]["gone"] is False
     assert client.delete(f"/api/v1/homes/favorites/{fav['id']}").status_code == 204
     assert client.get("/api/v1/homes/favorites").json() == []
+
+
+def test_stations_for_the_map(client):
+    rows = client.get("/api/v1/homes/stations").json()
+    assert len(rows) > 300 and {"line", "name", "lat", "lon"} <= set(rows[0])

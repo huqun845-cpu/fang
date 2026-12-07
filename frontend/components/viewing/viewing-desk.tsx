@@ -1,5 +1,6 @@
 'use client';
 import {useEffect, useMemo, useState} from 'react';
+import dynamic from 'next/dynamic';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {
   BedDouble, Car, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Footprints, Heart, ImageOff,
@@ -16,6 +17,8 @@ import {
   CRITERIA_LABEL, QUESTIONS, STATUS_LABEL, inquiryMessage, legDistances, mapsDirections, mapsEmbed, matchScore,
   moveInCost, routeOrder, suggestedQuestions, waLink, wazeLink, type Criteria, type FavStatus, type Favorite,
 } from '@/lib/viewing';
+
+const ListingMap = dynamic(() => import('./listing-map'), {ssr: false, loading: () => <div className="vw-leaflet vw-map-loading">地图加载中…</div>});
 
 type Deal = 'rent' | 'buy';
 type Tab = 'list' | 'route' | 'map' | 'ask' | 'alerts';
@@ -101,7 +104,7 @@ export function ViewingDesk() {
   const cardProps = (item: HomeItem, d: Deal) => ({
     item, deal: d, saved: !!isFav(item), active: current?.url === item.url,
     onSave: () => toggleFav(item), onOpen: () => setDetail(item), onChat: () => openChat(item),
-    onFocus: () => setFocus(item), onMap: () => { setFocus(item); setMobileMap(true); },
+    onFocus: () => setFocus(item), onMap: () => { setFocus(item); setMobileMap(true); setTimeout(() => document.querySelector('.vw-split')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50); },
   });
   return <main className="public-content stays-page vw-page">
     <section className="vw-hero">
@@ -186,12 +189,15 @@ export function ViewingDesk() {
           {askQ && r && !r.items.length && <Card><EmptyState title="这句话没找到房源" detail="换个说法，或放宽预算和区域再试。"/></Card>}
         </div>
         <aside className="vw-side-map">
-          {current ? <SideMap item={current} deal={askQ && r ? r.parsed.deal as Deal : deal} saved={!!isFav(current)}
-            onSave={() => toggleFav(current)} onOpen={() => setDetail(current)} onChat={() => openChat(current)}/>
-            : <div className="vw-side-empty"><MapIcon size={22}/><span>选一套房源，这里显示它的位置和附近地铁站</span></div>}
+          <div className="vw-side-inner">
+            <ListingMap items={shown} activeUrl={current?.url} saved={i => !!isFav(i)} fitKey={askQ || params.toString()}
+              onSelect={i => { setFocus(i); document.getElementById(cardId(i))?.scrollIntoView({behavior: 'smooth', block: 'nearest'}); }}/>
+            {current && <SideCard item={current} deal={askQ && r ? r.parsed.deal as Deal : deal} saved={!!isFav(current)}
+              onSave={() => toggleFav(current)} onOpen={() => setDetail(current)} onChat={() => openChat(current)}/>}
+          </div>
         </aside>
       </div>}
-      {shown.length > 0 && <button type="button" className="vw-switch" onClick={() => setMobileMap(!mobileMap)}>
+      {shown.length > 0 && <button type="button" className="vw-switch" onClick={() => { setMobileMap(!mobileMap); setTimeout(() => document.querySelector('.vw-split')?.scrollIntoView({behavior: 'smooth', block: 'start'}), 50); }}>
         {mobileMap ? <><List size={16}/> 看列表</> : <><MapIcon size={16}/> 看地图</>}
       </button>}
     </>}
@@ -201,7 +207,7 @@ export function ViewingDesk() {
     {tab === 'route' && <RoutePanel favs={favs.data ?? []} deal={shownDeal} onUpdate={b => update.mutate(b)} onRemove={id => remove.mutate(id)}
       onOpen={setDetail} onChat={openChat} onMap={showMap} onGoList={() => setTab('list')}/>}
 
-    {tab === 'map' && <MapPanel favs={favs.data ?? []} list={listings.data?.items ?? []} item={mapItem} setItem={setMapItem}/>}
+    {tab === 'map' && <MapPanel favs={favs.data ?? []} list={shown.length ? shown : listings.data?.items ?? []} item={mapItem} setItem={setMapItem} onOpen={setDetail} onChat={openChat}/>}
 
     {tab === 'ask' && <AskPanel favs={favs.data ?? []} deal={shownDeal} onChat={openChat} onGoList={() => setTab('list')}/>}
 
@@ -248,6 +254,12 @@ function Badges({item, compact}: {item: HomeItem; compact?: boolean}) {
   </div>;
 }
 
+function cardId(item: HomeItem): string {
+  let h = 0;
+  for (const c of item.url) h = (h * 31 + c.charCodeAt(0)) | 0;
+  return `card-${(h >>> 0).toString(36)}`;
+}
+
 function walkLabel(item: HomeItem): string | null {
   if (item.station_m == null || !item.station) return null;
   return `步行 ${item.walk_min ?? '?'} 分钟到 ${item.station}`;
@@ -256,7 +268,7 @@ function walkLabel(item: HomeItem): string | null {
 function ListingCard({item, deal, saved, active, onSave, onOpen, onChat, onMap, onFocus}: {item: HomeItem; deal: Deal; saved: boolean; active: boolean; onSave: () => void; onOpen: () => void; onChat: () => void; onMap: () => void; onFocus: () => void}) {
   const walk = walkLabel(item);
   const photos = item.photos?.length ? item.photos : item.photo ? [item.photo] : [];
-  return <article className={`vw-card ${active ? 'active' : ''}`} onMouseEnter={onFocus} onFocus={onFocus}>
+  return <article id={cardId(item)} className={`vw-card ${active ? 'active' : ''}`} onMouseEnter={onFocus} onFocus={onFocus}>
     <div className="vw-photo-wrap" onClick={onOpen}>
       <Gallery photos={photos}/>
       <span className="vw-source">{item.source}</span>
@@ -319,24 +331,16 @@ function Media({item}: {item: HomeItem}) {
   </div>;
 }
 
-function SideMap({item, deal, saved, onSave, onOpen, onChat}: {item: HomeItem; deal: Deal; saved: boolean; onSave: () => void; onOpen: () => void; onChat: () => void}) {
-  const [view, setView] = useState<'home' | 'station'>('home');
+function SideCard({item, deal, saved, onSave, onOpen, onChat}: {item: HomeItem; deal: Deal; saved: boolean; onSave: () => void; onOpen: () => void; onChat: () => void}) {
   const walk = walkLabel(item);
-  return <div className="vw-side-inner">
-    <div className="vw-side-bar">
-      <div className="vw-seg-group">
-        <button type="button" className={view === 'home' ? 'on' : ''} onClick={() => setView('home')}>房源位置</button>
-        <button type="button" className={view === 'station' ? 'on' : ''} disabled={!item.station} onClick={() => setView('station')}>附近地铁站</button>
-      </div>
-      <a className="vw-icon-btn" href={mapsDirections([item], 'walking')} target="_blank" rel="noreferrer"><Footprints size={14}/> 步行导航</a>
-    </div>
-    <iframe key={`${item.url}-${view}`} className="vw-side-frame" title="谷歌地图" src={mapsEmbed(item, view)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>
-    <div className="vw-side-card">
-      <div>
-        <b onClick={onOpen}>{item.name || item.title}</b>
-        <span>{rm(item.price)}{deal === 'rent' ? ' / 月' : ''}{walk ? ` · ${walk}` : ''}</span>
-      </div>
+  const photo = safeUrl(item.photos?.[0] ?? item.photo);
+  return <div className="vw-side-card">
+    <div className="vw-side-thumb" onClick={onOpen}>{photo ? <img src={photo} alt="" referrerPolicy="no-referrer"/> : <ImageOff size={16}/>}</div>
+    <div className="vw-side-text">
+      <b onClick={onOpen}>{item.name || item.title}</b>
+      <span>{rm(item.price)}{deal === 'rent' ? ' / 月' : ''}{walk ? ` · ${walk}` : ''}</span>
       <div className="vw-side-actions">
+        <a className="vw-icon-btn" href={mapsDirections([item], 'walking')} target="_blank" rel="noreferrer"><Footprints size={14}/> 导航</a>
         <button type="button" className={`vw-heart-sm ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={onSave}><Heart size={16}/></button>
         <button type="button" className="vw-icon-btn wa" onClick={onChat}><MessageCircle size={14}/> 问房东</button>
       </div>
@@ -463,36 +467,54 @@ function RouteStop({fav, index, leg, deal, onUpdate, onRemove, onOpen, onChat, o
   </li>;
 }
 
-function MapPanel({favs, list, item, setItem}: {favs: Favorite[]; list: HomeItem[]; item: HomeItem | null; setItem: (i: HomeItem) => void}) {
-  const [view, setView] = useState<'home' | 'station'>('home');
-  const options = [...favs.map(f => f.listing).filter((x): x is HomeItem => !!x), ...list.filter(l => !favs.some(f => f.listing?.url === l.url))];
+function MapPanel({favs, list, item, setItem, onOpen, onChat}: {favs: Favorite[]; list: HomeItem[]; item: HomeItem | null; setItem: (i: HomeItem) => void; onOpen: (i: HomeItem) => void; onChat: (i: HomeItem) => void}) {
+  const [view, setView] = useState<'all' | 'home' | 'station'>('all');
+  const [only, setOnly] = useState<'all' | 'saved'>('all');
+  const savedItems = favs.map(f => f.listing).filter((x): x is HomeItem => !!x);
+  const savedUrls = new Set(savedItems.map(i => i.url));
+  const options = only === 'saved' ? savedItems : [...savedItems, ...list.filter(l => !savedUrls.has(l.url))];
   const current = item ?? options[0] ?? null;
   if (!current) return <Card><EmptyState title="还没有可以看的房源" detail="先在“找房”里挑房源，或收藏几套。"/></Card>;
   const waze = wazeLink(current);
   return <div className="vw-map-layout">
-    <Card className="vw-map-side">
-      <div className="card-heading"><b>选房源</b><span>收藏的排在前面</span></div>
+    <div className="vw-map-side">
+      <div className="vw-seg-group full">
+        <button type="button" className={only === 'all' ? 'on' : ''} onClick={() => setOnly('all')}>全部 {savedItems.length + list.filter(l => !savedUrls.has(l.url)).length}</button>
+        <button type="button" className={only === 'saved' ? 'on' : ''} onClick={() => setOnly('saved')}>只看收藏 {savedItems.length}</button>
+      </div>
       <div className="vw-map-list">
-        {options.slice(0, 80).map(o => <button type="button" key={o.url} className={`stays-run ${o.url === current.url ? 'active' : ''}`} onClick={() => setItem(o)}>
-          <b>{o.name}</b><small>{rm(o.price)}{o.station ? ` · ${o.station} ${o.station_m} 米` : ''}</small>
+        {options.slice(0, 120).map(o => <button type="button" key={o.url} className={`vw-map-row ${o.url === current.url ? 'on' : ''}`} onClick={() => setItem(o)}>
+          {savedUrls.has(o.url) && <Heart size={12} className="vw-map-row-heart"/>}
+          <b>{o.name}</b>
+          <span>{rm(o.price)}{o.station ? ` · ${o.station} 步行 ${o.walk_min} 分钟` : ''}</span>
         </button>)}
       </div>
-    </Card>
-    <Card className="vw-map-main">
+    </div>
+    <div className="vw-map-main">
       <div className="vw-map-bar">
-        <div className="vw-status">
-          <button type="button" className={`vw-seg ${view === 'home' ? 'on' : ''}`} onClick={() => setView('home')}>房源位置</button>
-          <button type="button" className={`vw-seg ${view === 'station' ? 'on' : ''}`} onClick={() => setView('station')} disabled={!current.station}>附近地铁站{current.station ? `（${current.station}）` : ''}</button>
-        </div>
-        <div className="vw-actions wrap">
-          <a className="btn" href={mapsDirections([current], 'walking')} target="_blank" rel="noreferrer"><Footprints size={13}/> 步行导航</a>
-          <a className="btn btn-ghost" href={mapsDirections([current], 'driving')} target="_blank" rel="noreferrer"><Car size={13}/> 驾车 / Grab</a>
-          {waze && <a className="btn btn-ghost" href={waze} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>}
+        <div className="vw-seg-group">
+          <button type="button" className={view === 'all' ? 'on' : ''} onClick={() => setView('all')}>全部房源</button>
+          <button type="button" className={view === 'home' ? 'on' : ''} onClick={() => setView('home')}>谷歌地图</button>
+          <button type="button" className={view === 'station' ? 'on' : ''} onClick={() => setView('station')} disabled={!current.station}>附近地铁站</button>
         </div>
       </div>
-      <iframe key={`${current.url}-${view}`} className="vw-map-big" title="谷歌地图" src={mapsEmbed(current, view)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>
-      <p className="stays-hint">{current.name}{current.station ? ` · 离 ${current.station_line ?? ''} ${current.station} 约 ${current.station_m} 米（直线），步行约 ${current.walk_min} 分钟` : ' · 还没有坐标或地铁距离，地图按楼盘名搜索'}。手机上点导航会直接拉起 Google Maps。</p>
-    </Card>
+      {view === 'all'
+        ? <ListingMap className="big" items={options} activeUrl={current.url} saved={i => savedUrls.has(i.url)} onSelect={setItem} fitKey={`${only}-${options.length}`}/>
+        : <iframe key={`${current.url}-${view}`} className="vw-map-big" title="谷歌地图" src={mapsEmbed(current, view)} loading="lazy" referrerPolicy="no-referrer-when-downgrade"/>}
+      <div className="vw-map-info">
+        <div className="vw-side-thumb" onClick={() => onOpen(current)}>{safeUrl(current.photos?.[0] ?? current.photo) ? <img src={safeUrl(current.photos?.[0] ?? current.photo)} alt="" referrerPolicy="no-referrer"/> : <ImageOff size={16}/>}</div>
+        <div className="vw-side-text">
+          <b onClick={() => onOpen(current)}>{current.name}</b>
+          <span>{rm(current.price)}{current.station ? ` · 离 ${current.station_line ?? ''} ${current.station} 约 ${current.station_m} 米，步行约 ${current.walk_min} 分钟` : ' · 还没有地铁距离'}</span>
+        </div>
+        <div className="vw-side-actions">
+          <a className="vw-icon-btn" href={mapsDirections([current], 'walking')} target="_blank" rel="noreferrer"><Footprints size={14}/> 步行</a>
+          <a className="vw-icon-btn" href={mapsDirections([current], 'driving')} target="_blank" rel="noreferrer"><Car size={14}/> 驾车 / Grab</a>
+          {waze && <a className="vw-icon-btn" href={waze} target="_blank" rel="noreferrer"><Navigation size={14}/> Waze</a>}
+          <button type="button" className="vw-icon-btn wa" onClick={() => onChat(current)}><MessageCircle size={14}/> 问房东</button>
+        </div>
+      </div>
+    </div>
   </div>;
 }
 
