@@ -1,0 +1,115 @@
+'use client';
+import {useEffect, useState} from 'react';
+import dynamic from 'next/dynamic';
+import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, MessageCircle, Navigation, Ruler, Train, X} from 'lucide-react';
+import {Badge} from '@/components/ui/primitives';
+import {safeUrl} from '@/lib/homes/types';
+import {tagLabel} from '@/lib/i18n';
+import {contactUrl, stayAsItem, stayUrl} from '@/lib/stays/extra';
+import {platformLabel, type Stay} from '@/lib/stays/types';
+import {CONTACT_HINT, DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh, titleTags} from '@/lib/stays/zh';
+
+const ListingMap = dynamic(() => import('@/components/viewing/listing-map'), {ssr: false, loading: () => <div className="vw-map-small">地图加载中…</div>});
+const rm = (n?: number | null) => (n == null ? '—' : `RM ${Math.round(n).toLocaleString('en-MY')}`);
+
+/** Copy the message, then open the listing on its platform: the host can only be messaged there. */
+export async function contactHost(text: string, url: string): Promise<boolean> {
+  let copied = false;
+  try { await navigator.clipboard.writeText(text); copied = true; } catch { /* clipboard blocked: the text stays on screen */ }
+  const safe = safeUrl(url);
+  if (safe) window.open(safe, '_blank', 'noopener,noreferrer');
+  return copied;
+}
+
+export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose}: {
+  stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void;
+}) {
+  const [i, setI] = useState(0);
+  const [asks, setAsks] = useState(DEFAULT_STAY_ASKS);
+  const [guests, setGuests] = useState(Math.max(2, (s.bedrooms ?? 1) * 2));
+  const price = s.prices[checkOut] ?? Object.values(s.prices)[0];
+  const title = zh || stayTitleZh(s);
+  const [text, setText] = useState('');
+  useEffect(() => { setText(stayInquiry({name: s.name, checkIn, checkOut: price?.check_out ?? checkOut, guests, station: s.station, asks})); }, [s.name, checkIn, checkOut, price?.check_out, guests, s.station, asks]);
+  const [note, setNote] = useState('');
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [onClose]);
+  const photos = s.photos.map(p => safeUrl(p)).filter((p): p is string => !!p);
+  const tags = [...new Set([...titleTags(s.name, 4), ...s.tags.map(tagLabel).filter((t): t is string => !!t)])].slice(0, 6);
+  const url = stayUrl(s, checkOut);
+  const contact = async () => setNote(await contactHost(text, contactUrl(s, checkIn, price?.check_out ?? checkOut))
+    ? `话术已复制。已在新窗口打开 ${platformLabel(s.platform)}，登录后找到联系房东，粘贴发送。`
+    : `浏览器不让自动复制，请先手动复制上面的话术。已在新窗口打开 ${platformLabel(s.platform)}。`);
+
+  return <div className="vw-overlay" onClick={onClose}>
+    <aside className="vw-drawer st-drawer" role="dialog" aria-label={title} onClick={e => e.stopPropagation()}>
+      <button type="button" className="vw-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
+      <div className="st-gallery">
+        {photos.length ? <img src={photos[i]} alt="" referrerPolicy="no-referrer"/> : <div className="st-gallery-none">暂无照片</div>}
+        {photos.length > 1 && <>
+          <button type="button" aria-label="上一张" className="stays-nav left" onClick={() => setI((i + photos.length - 1) % photos.length)}><ChevronLeft size={18}/></button>
+          <button type="button" aria-label="下一张" className="stays-nav right" onClick={() => setI((i + 1) % photos.length)}><ChevronRight size={18}/></button>
+          <span className="stays-count">{i + 1}/{photos.length}</span>
+        </>}
+      </div>
+      {photos.length > 1 && <div className="st-thumbs">{photos.slice(0, 24).map((p, j) => <button type="button" key={p} className={j === i ? 'on' : ''} onClick={() => setI(j)}><img src={p} alt="" loading="lazy" referrerPolicy="no-referrer"/></button>)}</div>}
+
+      <div className="vw-drawer-body">
+        <div className="badge-row"><Badge tone="blue">{platformLabel(s.platform)}</Badge>
+          {s.rating ? <Badge tone="green">{s.rating.toFixed(1)} 分{s.reviews ? ` · ${s.reviews} 条评价` : ''}</Badge> : null}</div>
+        <h2>{title}</h2>
+        <details className="st-original"><summary>平台原标题</summary><p>{s.name}</p></details>
+        <small className="spec-row">
+          <span><BedDouble size={13}/> {s.bedrooms === 0 ? '开间' : `${s.bedrooms ?? '?'} 房`}{s.beds ? ` · ${s.beds} 张床` : ''}</span>
+          {s.bathrooms ? <span><Bath size={13}/> {s.bathrooms} 卫</span> : null}
+          {s.size_sqm ? <span><Ruler size={13}/> {Math.round(s.size_sqm)} 平方米</span> : null}
+        </small>
+        {s.station ? <div className={`vw-walk ${(s.station_m ?? 9999) <= 500 ? 'near' : ''}`}><Train size={14}/> <b>步行约 {s.walk_min} 分钟</b><span>{s.station_line} {s.station} 站 · {s.station_m} 米（直线距离估算）</span></div>
+          : <div className="vw-walk none"><Train size={14}/> 附近 3 公里内没有地铁站</div>}
+        {(s.address || s.area) && <p className="stays-hint">位置：{s.address || s.area}</p>}
+
+        <div className="st-prices">
+          {Object.values(s.prices).sort((a, b) => a.check_out.localeCompare(b.check_out)).map(p => <div key={p.check_out} className={p.check_out === price?.check_out ? 'on' : ''}>
+            <b>{rm(p.per_night)}</b><span> / 晚</span><small>{p.check_out.slice(5)} 退房 · {p.nights} 晚共 {rm(p.total)}</small>
+          </div>)}
+        </div>
+        <div className="st-perks">
+          {s.free_cancellation && <span className="ok">✓ 可免费取消</span>}
+          {s.no_prepayment && <span className="ok">✓ 无需预付</span>}
+          {s.free_cancellation === false && <span className="warn">不可免费取消</span>}
+          {s.group && <span className={s.cheapest_in_group ? 'ok' : 'warn'}>{s.cheapest_in_group ? '同楼同户型里最便宜' : '别的平台有更便宜的同楼房源'}（{s.group_platforms.map(platformLabel).join('、')}）</span>}
+        </div>
+        {tags.length > 0 && <div className="vw-chips">{tags.map(t => <span key={t} className="chip">{t}</span>)}</div>}
+        <p className="stays-hint">价格含平台标示的税费；外国游客另付旅游税 RM10 / 房 / 晚（平台结账时代收）。具体以平台页面为准。</p>
+
+        <div className="vw-actions wrap">
+          <button type="button" className={`btn ${saved ? '' : 'btn-ghost'}`} onClick={onSave}><Heart size={13} fill={saved ? 'currentColor' : 'none'}/> {saved ? '已收藏' : '收藏'}</button>
+          <a className="btn btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=transit`} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图导航</a>
+          <a className="btn btn-ghost" href={`https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>
+        </div>
+        <ListingMap items={[stayAsItem(s, checkOut)]} activeUrl={stayAsItem(s).url} saved={() => saved} onSelect={() => undefined} fitKey={stayAsItem(s).url} className="vw-map-small st-map"/>
+
+        <div className="st-contact">
+          <b><MessageCircle size={14}/> 问房东</b>
+          <p className="stays-hint">{CONTACT_HINT[s.platform]} 平台不允许第三方代发站内信，所以这里帮你把问题准备好：点“联系房东”会先复制话术，再打开平台房源页（已带日期）。</p>
+          <div className="stays-form-row">
+            <label className="stays-label" htmlFor="sg">人数</label>
+            <input id="sg" type="number" min={1} max={30} value={guests} onChange={e => setGuests(Math.max(1, +e.target.value || 1))} className="st-guests"/>
+          </div>
+          <div className="vw-questions">{STAY_QUESTIONS.map(q => <label key={q.id} className="deep-toggle"><input type="checkbox" checked={asks.includes(q.id)} onChange={() => setAsks(asks.includes(q.id) ? asks.filter(x => x !== q.id) : [...asks, q.id])}/> {q.zh.replace('{station}', s.station || '地铁')}</label>)}</div>
+          <textarea rows={9} value={text} onChange={e => setText(e.target.value)}/>
+          <div className="vw-actions wrap">
+            <button type="button" className="btn vw-wa" onClick={contact}><MessageCircle size={13}/> 联系房东（复制并打开 {platformLabel(s.platform)}）</button>
+            <button type="button" className="btn btn-ghost" onClick={async () => { await navigator.clipboard.writeText(text).catch(() => undefined); setNote('话术已复制。'); }}><ClipboardCopy size={13}/> 只复制话术</button>
+            {safeUrl(url) && <a className="btn btn-ghost" href={safeUrl(url)} target="_blank" rel="noreferrer"><ExternalLink size={13}/> 去 {platformLabel(s.platform)} 预订</a>}
+          </div>
+          {note && <p className="settings-ok">{note}</p>}
+          <small className="stays-hint">这类平台房源不公开房东电话，所以没有 WhatsApp 按钮。</small>
+        </div>
+      </div>
+    </aside>
+  </div>;
+}

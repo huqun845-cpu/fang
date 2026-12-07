@@ -4,6 +4,8 @@ import {useMemo, useState} from 'react';
 import {BedDouble, Check, ImageOff, List, Map as MapIcon, Star, Train} from 'lucide-react';
 import type {HomeItem} from '@/lib/homes/types';
 import {safeUrl} from '@/lib/homes/types';
+import {useStayTitles} from '@/lib/stays/extra';
+import {stayTitleZh} from '@/lib/stays/zh';
 
 const ListingMap = dynamic(() => import('./listing-map'), {ssr: false, loading: () => <div className="vw-map-loading">地图加载中…</div>});
 
@@ -19,6 +21,7 @@ export function ratingWord(r: number): string {
 /** Short-stay answers the way booking sites lay them out: filter chips, sort, cards with total price, and a price-pin map. */
 export function StayResults({items, nights}: {items: HomeItem[]; nights: number | null}) {
   const [sort, setSort] = useState<Sort>('price');
+  const titles = useStayTitles(items.map(i => i.name));
   const [band, setBand] = useState(0);
   const [nearRail, setNearRail] = useState(false);
   const [freeCancel, setFreeCancel] = useState(false);
@@ -64,7 +67,7 @@ export function StayResults({items, nights}: {items: HomeItem[]; nights: number 
     <div className={`vw-split ${showMap ? 'show-map' : ''}`}>
       <div className="vw-results">
         <div className="vw-grid">
-          {shown.map(i => <StayCard key={i.url} item={i} active={active === i.url} onHover={() => setActive(i.url)} onOpen={() => open(i)}/>)}
+          {shown.map(i => <StayCard key={i.url} item={i} zh={titles.zh[i.name]} active={active === i.url} onHover={() => setActive(i.url)} onOpen={() => open(i)}/>)}
         </div>
         {!shown.length && <p className="stays-hint">没有符合这些筛选的房源，去掉一两个条件试试。</p>}
       </div>
@@ -79,7 +82,7 @@ export function StayResults({items, nights}: {items: HomeItem[]; nights: number 
   </div>;
 }
 
-function StayCard({item, active, onHover, onOpen}: {item: HomeItem; active: boolean; onHover: () => void; onOpen: () => void}) {
+function StayCard({item, zh, active, onHover, onOpen}: {item: HomeItem; zh?: string; active: boolean; onHover: () => void; onOpen: () => void}) {
   const photo = safeUrl(item.photos?.[0] ?? item.photo);
   const fee = item.extra_fees?.local_fee ?? 0;
   return <article id={`st-${item.url}`} className={`vw-card st-card ${active ? 'active' : ''}`} onMouseEnter={onHover}>
@@ -90,7 +93,8 @@ function StayCard({item, active, onHover, onOpen}: {item: HomeItem; active: bool
     </div>
     <div className="vw-card-body">
       <div className="st-top">
-        <h3 onClick={onOpen}>{item.name}</h3>
+        <h3 onClick={onOpen}>{zh || stayTitleZh(item)}</h3>
+        <small className="st-orig" title={item.name}>原标题：{item.name}</small>
         {item.rating != null && <span className="st-rating"><b>{item.rating.toFixed(1)}</b><small>{ratingWord(item.rating)}{item.reviews ? ` · ${item.reviews} 条` : ''}</small></span>}
       </div>
       <div className="vw-specs">

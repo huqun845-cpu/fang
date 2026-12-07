@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from pydantic import BaseModel, Field
 
 from app.core.config import settings
 from app.core.secrets import firecrawl_key
@@ -159,3 +160,19 @@ async def auto_status():
     left = await remaining_credits(firecrawl_key())
     return {"remaining_credits": left, "min_credits": settings.min_credits,
             "paused": left is not None and left < settings.min_credits}
+
+
+class TranslateBody(BaseModel):
+    texts: list[str] = Field(min_length=1, max_length=100)
+
+
+def get_title_asker() -> object | None:
+    """Replaced in tests; None means the real model with the saved key."""
+
+
+@router.post("/translate")
+async def translate_titles(body: TranslateBody, asker: Annotated[object, Depends(get_title_asker)]):
+    """Chinese titles. Each title goes to the model once; later calls read the cache."""
+    from app.stays.translate import translate
+    out, ai = await translate(body.texts, asker)
+    return {"ai": ai, "zh": out}
