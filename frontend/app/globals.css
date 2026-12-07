@@ -186,3 +186,5 @@ body{background:#f4f6fb}
 .st-fav{align-items:center}.st-fav-open{flex:1;text-align:left;background:none;border:0;padding:0;cursor:pointer;display:flex;flex-direction:column;gap:2px;font:inherit}.st-route{margin-top:8px;display:inline-flex;gap:5px;align-items:center}
 .st-compare{margin:auto;background:#fff;border-radius:16px;padding:18px 20px;width:min(1000px,96vw);max-height:90vh;overflow:auto;box-shadow:0 20px 60px #0004}
 .st-compare .stays-link-btn{text-align:left}
+.st-detail{display:flex;flex-direction:column;gap:6px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:12.5px}.st-detail summary{cursor:pointer;font-weight:600;margin:4px 0}.st-desc{white-space:pre-wrap;line-height:1.7;color:#344055}.st-rules{margin:4px 0;padding-left:18px;color:#55637a}
+.st-rooms{display:flex;flex-direction:column;gap:6px}.st-room{display:flex;flex-direction:column;gap:2px;background:#f6f8fc;border-radius:8px;padding:8px 10px}

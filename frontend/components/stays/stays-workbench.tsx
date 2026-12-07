@@ -4,7 +4,7 @@ import Link from 'next/link';
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BedDouble, Bath, Bell, ChevronLeft, ChevronRight, Download, Heart, LineChart, MessageCircle, Navigation, Repeat, Train, Trash2} from 'lucide-react';
 import {StayDrawer, contactHost} from './stay-drawer';
-import {contactUrl, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
+import {contactUrl, useDetailStatus, useJobDetails, useStayFavs, useStayTitles, type StayFav} from '@/lib/stays/extra';
 import {DEFAULT_STAY_ASKS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
 import {apiFetch} from '@/lib/api/client';
 import {tagLabel} from '@/lib/i18n';
@@ -84,6 +84,7 @@ export function StaysWorkbench() {
   const [open, setOpen] = useState<{stay: Stay; checkIn: string; checkOut: string; jobId?: string} | null>(null);
   const shownNames = [...(results.data?.items ?? []).map(s => s.name), ...favs.favs.map(f => f.stay.name)];
   const titles = useStayTitles(shownNames);
+  const detailMap = useJobDetails(job?.status === 'done' ? job.id : undefined);
 
   const start = useMutation({
     mutationFn: async () => {
@@ -206,6 +207,7 @@ export function StaysWorkbench() {
       </section>
 
       <aside className="stays-side">
+        {job?.status === 'done' && <DetailCard jobId={job.id} onDone={() => detailMap.refetch()}/>}
         <FavsCard favs={favs.favs} zh={titles.zh} onOpen={f => setOpen({stay: f.stay, checkIn: f.checkIn, checkOut: f.checkOut})} onRemove={favs.remove}/>
         <Card>
           <div className="card-heading"><b>采集记录</b><span>保存在服务器</span></div>
@@ -245,7 +247,7 @@ export function StaysWorkbench() {
       </aside>
     </div>
     {open && <StayDrawer stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
-      saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
+      detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
   </main>;
 }
 
@@ -303,6 +305,34 @@ function FavsCard({favs, zh, onOpen, onRemove}: {favs: StayFav[]; zh: Record<str
       </table></div>
       <p className="stays-hint">绿色是最便宜、离地铁最近、评分最高的。</p>
     </div></div>}
+  </Card>;
+}
+
+/** Fuller details through the official providers, within a budget the user sets. */
+function DetailCard({jobId, onDone}: {jobId: string; onDone: () => void}) {
+  const [budget, setBudget] = useState(300);
+  const st = useDetailStatus();
+  const planQ = useQuery({queryKey: ['stay-detail-plan', jobId, budget, st.data?.cached], retry: false,
+    queryFn: () => apiFetch<{count: number; credits: number; booking: number; agoda: number}>('/api/v1/stays/details/plan', {method: 'POST', body: JSON.stringify({job_id: jobId, budget})})});
+  const run = useMutation({
+    mutationFn: () => apiFetch<{started: boolean; count: number; credits?: number; detail?: string}>('/api/v1/stays/details/run', {method: 'POST', body: JSON.stringify({job_id: jobId, budget, confirm: true})}),
+    onSuccess: () => st.refetch(),
+  });
+  const s = st.data;
+  const running = s?.status === 'running';
+  useEffect(() => { if (s && s.status !== 'running' && s.done) onDone(); }, [s?.status, s?.done]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const p = planQ.data;
+  return <Card>
+    <div className="card-heading"><b>补详情</b><span>官方接口 · 已补 {s?.cached ?? 0} 套</span></div>
+    <p className="stays-hint">用 Booking 和 Agoda 官方数据补介绍、设施、入住须知、房型和取消条款。先补收藏的，再补离地铁 500 米内、评分 8 分以上的。补过的存下来，不会重复花钱。Airbnb 没有详情接口。</p>
+    <div className="stays-form-row"><label className="stays-label" htmlFor="dbud">这次最多花</label>
+      <input id="dbud" type="number" min={5} max={1000} step={5} value={budget} onChange={e => setBudget(Math.max(5, Math.min(1000, +e.target.value || 5)))} className="st-guests"/> <span className="stays-hint">个额度</span></div>
+    {p && <p className="stays-hint">{p.count ? `预计补 ${p.count} 套（Booking ${p.booking}、Agoda ${p.agoda}），约花 ${p.credits} 个额度。` : '这次采集里需要补的都补过了。'}</p>}
+    {running && s && <p className="stays-hint">补详情中：{s.done + s.failed} / {s.planned}，已花约 {s.credits} 个额度</p>}
+    {s?.status === 'done' && !running && s.planned > 0 && <p className="settings-ok">上一轮补了 {s.done} 套{s.failed ? `，失败 ${s.failed} 套` : ''}，花了约 {s.credits} 个额度。</p>}
+    {s?.status === 'failed' && <p className="stays-error">{s.error}</p>}
+    {(run.error as Error | null) && <p className="stays-error">{(run.error as Error).message}</p>}
+    <button type="button" className="btn" disabled={running || run.isPending || !p?.count} onClick={() => run.mutate()}>{running ? '补详情中…' : `开始补详情${p?.count ? `（约 ${p.credits} 额度）` : ''}`}</button>
   </Card>;
 }
 

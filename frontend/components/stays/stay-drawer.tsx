@@ -5,7 +5,7 @@ import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink,
 import {Badge} from '@/components/ui/primitives';
 import {safeUrl} from '@/lib/homes/types';
 import {tagLabel} from '@/lib/i18n';
-import {contactUrl, stayAsItem, stayUrl} from '@/lib/stays/extra';
+import {contactUrl, stayAsItem, stayUrl, useTranslatedTexts, type StayDetail} from '@/lib/stays/extra';
 import {platformLabel, type Stay} from '@/lib/stays/types';
 import {CONTACT_HINT, DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh, titleTags} from '@/lib/stays/zh';
 
@@ -21,8 +21,8 @@ export async function contactHost(text: string, url: string): Promise<boolean> {
   return copied;
 }
 
-export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose}: {
-  stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void;
+export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose, detail}: {
+  stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void; detail?: StayDetail;
 }) {
   const [i, setI] = useState(0);
   const [asks, setAsks] = useState(DEFAULT_STAY_ASKS);
@@ -85,6 +85,8 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
         {tags.length > 0 && <div className="vw-chips">{tags.map(t => <span key={t} className="chip">{t}</span>)}</div>}
         <p className="stays-hint">价格含平台标示的税费；外国游客另付旅游税 RM10 / 房 / 晚（平台结账时代收）。具体以平台页面为准。</p>
 
+        <DetailSection stay={s} detail={detail}/>
+
         <div className="vw-actions wrap">
           <button type="button" className={`btn ${saved ? '' : 'btn-ghost'}`} onClick={onSave}><Heart size={13} fill={saved ? 'currentColor' : 'none'}/> {saved ? '已收藏' : '收藏'}</button>
           <a className="btn btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=transit`} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图导航</a>
@@ -111,5 +113,37 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
         </div>
       </div>
     </aside>
+  </div>;
+}
+
+/** "From 15:00" → "15:00 后"; anything without a time stays as it is. */
+function hhmm(text: string, suffix: string): string {
+  const times = text.match(/\d{1,2}[:.]\d{2}/g);
+  if (!times) return text || '—';
+  return times.length > 1 ? `${times[0]}–${times[1]}` : `${times[0]} ${suffix}`;
+}
+
+function DetailSection({stay: s, detail: d}: {stay: Stay; detail?: StayDetail}) {
+  const facilities = d?.facilities.join('\n') ?? '';
+  const rules = d?.rules.join('\n') ?? '';
+  const rooms = (d?.rooms ?? []).map(r => [r.name, r.beds, r.cancellation].filter(Boolean).join(' | ')).join('\n');
+  const t = useTranslatedTexts(d ? [d.description, facilities, rules, rooms] : []);
+  const zh = (text: string) => t.zh[text.trim()] ?? text;
+  if (s.platform === 'airbnb') return <p className="vw-note">Airbnb 没有提供详情接口，这里只有搜索结果里的照片和信息。更多介绍、设施和房屋守则请点“联系房东”或去 Airbnb 看。</p>;
+  if (!d) return <p className="vw-note">这套还没补详情。在页面右侧“补详情”里用官方接口补（每套约 5 个 Firecrawl 额度，补过的会存下来，不再花钱）。</p>;
+  const roomLines = rooms ? zh(rooms).split('\n') : [];
+  return <div className="st-detail">
+    <b>房源详情{t.ai ? '' : '（平台原文，设置 AI 密钥后显示中文）'}</b>
+    {(d.checkin || d.checkout) && <p className="stays-hint">入住 {hhmm(d.checkin, '后')} · 退房 {hhmm(d.checkout, '前')}</p>}
+    {d.description && <details open><summary>介绍</summary><p className="st-desc">{zh(d.description)}</p></details>}
+    {facilities && <details><summary>设施（{d.facilities.length} 项）</summary><div className="vw-chips">{zh(facilities).split('\n').filter(Boolean).map((f, i) => <span key={i} className="chip">{f}</span>)}</div></details>}
+    {rules && <details><summary>入住须知与政策</summary><ul className="st-rules">{zh(rules).split('\n').filter(Boolean).map((r, i) => <li key={i}>{r}</li>)}</ul></details>}
+    {d.rooms.length > 0 && <div className="st-rooms">{d.rooms.map((r, i) => <div key={i} className="st-room">
+      <b>{(roomLines[i] ?? r.name).split(' | ')[0]}</b>
+      <small>{(roomLines[i] ?? '').split(' | ')[1] || r.beds}{r.max_occupancy ? ` · 最多 ${r.max_occupancy} 人` : ''}</small>
+      {r.per_night != null && <span>{rm(r.per_night)} / 晚（含税）{r.total != null ? ` · 共 ${rm(r.total)}` : ''}</span>}
+      {r.cancellation && <small className={r.free_cancellation ? 'settings-ok' : 'stays-hint'}>{(roomLines[i] ?? '').split(' | ')[2] || r.cancellation}</small>}
+    </div>)}</div>}
+    <small className="stays-hint">详情来自 {platformLabel(s.platform)} 官方数据，{d.fetched_at ? new Date(d.fetched_at).toLocaleDateString('zh-CN') : ''} 获取。</small>
   </div>;
 }

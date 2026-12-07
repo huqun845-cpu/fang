@@ -66,3 +66,36 @@ export function contactUrl(s: Stay, checkIn?: string, checkOut?: string): string
   }
   return stayUrl(s, checkOut);
 }
+
+export interface DetailRoom {
+  name: string; beds: string; max_occupancy: number | null; amenities: string[]; image: string;
+  per_night: number | null; total: number | null; currency: string; free_cancellation: boolean | null;
+  cancellation: string; cancellation_text: string; taxes: string[]; breakfast: boolean | null;
+}
+export interface StayDetail {
+  platform: string; description: string; facilities: string[]; checkin: string; checkout: string;
+  rules: string[]; languages: string[]; address: string; license: string[]; rooms: DetailRoom[]; fetched_at: string;
+}
+
+/** Details already fetched for a run's stays (no credits spent here). */
+export function useJobDetails(jobId: string | undefined) {
+  return useQuery({queryKey: ['stay-details', jobId], enabled: !!jobId, retry: false, staleTime: 30_000,
+    queryFn: () => apiFetch<Record<string, StayDetail>>(`/api/v1/stays/jobs/${jobId}/details`)});
+}
+
+/** Longer texts (descriptions, facility lists) in Chinese, each translated once on the server. */
+export function useTranslatedTexts(texts: string[]) {
+  const list = [...new Set(texts.filter(t => t && t.trim()))];
+  const q = useQuery({
+    queryKey: ['stay-texts', list], enabled: list.length > 0, staleTime: Infinity, retry: false,
+    queryFn: () => apiFetch<{ai: boolean; zh: Record<string, string>}>('/api/v1/stays/translate', {method: 'POST', body: JSON.stringify({texts: list.slice(0, 20), kind: 'text'})}),
+  });
+  return {zh: q.data?.zh ?? {}, ai: q.data?.ai ?? false, loading: q.isLoading};
+}
+
+export interface DetailRunState {status: 'idle' | 'running' | 'done' | 'failed'; planned: number; done: number; failed: number; credits: number; error: string; cached: number; cost_per_listing: number}
+export function useDetailStatus() {
+  return useQuery({queryKey: ['stay-detail-status'], retry: false,
+    queryFn: () => apiFetch<DetailRunState>('/api/v1/stays/details/status'),
+    refetchInterval: q => (q.state.data?.status === 'running' ? 3000 : false)});
+}

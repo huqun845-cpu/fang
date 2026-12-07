@@ -167,6 +167,7 @@ async def auto_status():
 
 class TranslateBody(BaseModel):
     texts: list[str] = Field(min_length=1, max_length=100)
+    kind: Literal["title", "text"] = "title"
 
 
 def get_title_asker() -> object | None:
@@ -177,7 +178,7 @@ def get_title_asker() -> object | None:
 async def translate_titles(body: TranslateBody, asker: Annotated[object, Depends(get_title_asker)]):
     """Chinese titles. Each title goes to the model once; later calls read the cache."""
     from app.stays.translate import translate
-    out, ai = await translate(body.texts, asker)
+    out, ai = await translate(body.texts, asker, body.kind)
     return {"ai": ai, "zh": out}
 
 
@@ -226,3 +227,67 @@ def delete_favorite(fav_id: str):
     from app.stays import favorites
     favorites.remove(fav_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---- fuller details through the official providers (Booking, Agoda), cached, within a budget
+
+class DetailRunBody(BaseModel):
+    job_id: str = Field(min_length=1, max_length=40)
+    budget: int = Field(default=300, ge=5, le=1000)
+    confirm: bool = False
+
+
+def _detail_plan(jobs: JobStore, body: DetailRunBody):
+    from app.stays import details, favorites
+    job = _job(jobs, body.job_id)
+    stays = jobs.stays(body.job_id)
+    saved = [f["id"] for f in favorites.load()]
+    return job, details.plan(stays, saved, body.budget)
+
+
+@router.get("/details/status")
+def detail_status():
+    from app.stays import details
+    return {**details.RUN.state, "cached": len(details.load()), "cost_per_listing": details.COST}
+
+
+@router.post("/details/plan")
+def detail_plan(body: DetailRunBody, jobs: Jobs):
+    from app.stays import details
+    _, picked = _detail_plan(jobs, body)
+    return {"count": len(picked), "credits": len(picked) * details.COST,
+            "booking": sum(s.platform == "booking" for s in picked),
+            "agoda": sum(s.platform == "agoda" for s in picked)}
+
+
+@router.post("/details/run", status_code=status.HTTP_202_ACCEPTED)
+async def detail_run(body: DetailRunBody, jobs: Jobs, call: Annotated[Caller, Depends(get_caller)]):
+    """Starts a background run. Needs confirm=true: it spends official Firecrawl credits."""
+    import asyncio
+
+    from app.core.credits import remaining_credits
+    from app.stays import details
+    if not body.confirm:
+        raise HTTPException(status_code=400, detail="会花 Firecrawl 额度，请在页面上确认后再开始")
+    if details.RUN.running:
+        raise HTTPException(status_code=409, detail="已经在补详情了，请等这一轮结束")
+    job, picked = _detail_plan(jobs, body)
+    if not picked:
+        return {"started": False, "count": 0, "detail": "需要补的房源都已经有详情了"}
+    left = await remaining_credits(firecrawl_key())
+    cost = len(picked) * details.COST
+    if left is not None and left < cost:
+        raise HTTPException(status_code=402, detail=f"Firecrawl 额度只剩 {left}，这次需要约 {cost}，请调低上限或先充值")
+    nights = (job.query.check_outs[0] - job.query.check_in).days if job.query.check_outs else 1
+    details.RUN.task = asyncio.create_task(details.RUN.run(call, picked, job.query.check_in, nights))
+    return {"started": True, "count": len(picked), "credits": cost}
+
+
+@router.get("/jobs/{job_id}/details")
+def job_details(job_id: str, jobs: Jobs):
+    """Cached details for this run's stays, keyed by platform:listing_id."""
+    from app.stays import details, favorites
+    from app.stays.models import Stay as StayModel
+    _job(jobs, job_id)
+    saved = [StayModel.model_validate(f["stay"]) for f in favorites.load()]
+    return details.get_for(jobs.stays(job_id) + saved)
