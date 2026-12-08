@@ -11,6 +11,8 @@ import {contactUrl, favId, stayAsItem, useDetailStatus, useJobDetails, useStayFa
 import {DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh} from '@/lib/stays/zh';
 import {ASKED_NOTE, STAY_QUICK_NOTES, downloadText, staysShareText, stayTags, staysCsv, stayVerdict, totalWithTax, type DecideItem} from '@/lib/stays/decide';
 import {apiFetch} from '@/lib/api/client';
+import {stayNavigation} from '@/lib/stays/navigation';
+import {inRouteArea} from '@/lib/stays/route';
 import {tagLabel} from '@/lib/i18n';
 import {Badge, Card, EmptyState} from '@/components/ui/primitives';
 import {
@@ -89,7 +91,7 @@ export function StaysWorkbench() {
   });
 
   const favs = useStayFavs();
-  const [open, setOpen] = useState<{stay: Stay; checkIn: string; checkOut: string; jobId?: string} | null>(null);
+  const [open, setOpen] = useState<{stay: Stay; checkIn: string; checkOut: string; jobId?: string; planRoute?: boolean} | null>(null);
   const shownNames = [...(results.data?.items ?? []).map(s => s.name), ...favs.favs.map(f => f.stay.name)];
   const titles = useStayTitles(shownNames);
   const detailMap = useJobDetails(job?.status === 'done' ? job.id : undefined);
@@ -251,7 +253,7 @@ export function StaysWorkbench() {
           {view === 'list' && <div className="stays-grid">
             {(results.data?.items ?? []).map(s => <StayCard key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={filters.check_out} checkIn={job.query.check_in} median={median}
               zh={titles.zh[s.name]} saved={favs.has(s)} onSave={() => favs.toggle(s, job.id, filters.check_out || job.query.check_outs[0])}
-              onOpen={() => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id})}/>)}
+              onOpen={planRoute => setOpen({stay: s, checkIn: job.query.check_in, checkOut: filters.check_out || job.query.check_outs[0], jobId: job.id, planRoute})}/>)}
           </div>}
           {results.isLoading && <div className="stays-grid">{[0, 1, 2, 3, 4, 5].map(k => <div key={k} className="card stays-card st-skeleton"><div className="stays-photo"/><div className="stays-body"><i/><i/><i className="short"/></div></div>)}</div>}
           {results.isError && !results.data && <div className="st-empty"><b>结果没加载出来</b><span>{(results.error as Error).message || '服务器暂时没响应'}。</span><button type="button" className="btn btn-ghost" onClick={() => results.refetch()}>重试</button></div>}
@@ -314,8 +316,8 @@ export function StaysWorkbench() {
       <button type="button" onClick={() => { setView(view === 'map' ? 'list' : 'map'); document.querySelector('.st-viewtoggle')?.scrollIntoView({behavior: 'smooth'}); }}>{view === 'map' ? <><List size={16}/> 列表</> : <><MapIcon size={16}/> 地图</>}</button>
       <button type="button" onClick={() => document.querySelector('.st-smart')?.scrollIntoView({behavior: 'smooth'})}><MessageCircle size={16}/> 说一句</button>
     </nav>}
-    {open && <StayDrawer stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
-      detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} jobId={open.jobId} onOpenOther={o => setOpen({...open, stay: o})} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
+    {open && <StayDrawer planRoute={open.planRoute} stay={open.stay} zh={titles.zh[open.stay.name]} checkIn={open.checkIn} checkOut={open.checkOut}
+      detail={detailMap.data?.[`${open.stay.platform}:${open.stay.listing_id}`]} jobId={open.jobId} onOpenOther={o => setOpen({...open, stay: o, planRoute: false})} saved={favs.has(open.stay)} onSave={() => (favs.has(open.stay) ? favs.remove(`${open.stay.platform}:${open.stay.listing_id}`) : open.jobId && favs.toggle(open.stay, open.jobId, open.checkOut))} onClose={() => setOpen(null)}/>}
   </main>;
 }
 
@@ -508,17 +510,19 @@ function JobPanel({job}: {job: Job}) {
   </Card>;
 }
 
-function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median}: {stay: Stay; checkOut: string; checkIn: string; zh?: string; saved: boolean; onSave: () => void; onOpen: () => void; median?: number}) {
+function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median}: {stay: Stay; checkOut: string; checkIn: string; zh?: string; saved: boolean; onSave: () => void; onOpen: (planRoute?: boolean) => void; median?: number}) {
   const [copied, setCopied] = useState('');
   const [i, setI] = useState(0);
   const [showHistory, setShowHistory] = useState(false);
   const price = s.prices[checkOut] ?? Object.values(s.prices)[0];
   const others = useMemo(() => Object.values(s.prices).filter(p => p.check_out !== price?.check_out), [s.prices, price]);
   const photo = safeUrl(s.photos[i]);
+  const {transit, fromStation} = stayNavigation(s);
+  const canRoute = inRouteArea(s.lat, s.lon);
   return <Card className="stays-card">
     <div className="stays-photo">
-      <span onClick={onOpen}>{photo ? '照片加载失败' : '暂无照片'}</span>
-      {photo && <img key={photo} src={photo} alt={zh || stayTitleZh(s)} loading="lazy" decoding="async" referrerPolicy="no-referrer" onClick={onOpen} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
+      <span onClick={() => onOpen()}>{photo ? '照片加载失败' : '暂无照片'}</span>
+      {photo && <img key={photo} src={photo} alt={zh || stayTitleZh(s)} loading="lazy" decoding="async" referrerPolicy="no-referrer" onClick={() => onOpen()} onError={e => { e.currentTarget.style.display = 'none'; }}/>}
       <button type="button" className={`st-heart ${saved ? 'on' : ''}`} aria-label={saved ? '取消收藏' : '收藏'} onClick={onSave}><Heart size={16} fill={saved ? 'currentColor' : 'none'}/></button>
       <span className={`stays-platform ${s.platform}`}>{platformLabel(s.platform)}</span>
       {s.photos.length > 1 && <>
@@ -528,7 +532,7 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median
       </>}
     </div>
     <div className="stays-body">
-      <h3 className="st-title" onClick={onOpen}>{zh || stayTitleZh(s)}</h3>
+      <h3 className="st-title" onClick={() => onOpen()}>{zh || stayTitleZh(s)}</h3>
       <small className="st-orig" title={s.name}>原标题：{s.name}</small>
       <small className="spec-row">
         <span><BedDouble size={13}/> {s.bedrooms ?? '?'} 房{s.beds ? ` · ${s.beds} 张床` : ''}</span>
@@ -547,7 +551,10 @@ function StayCard({stay: s, checkOut, checkIn, zh, saved, onSave, onOpen, median
       </div>
       <div className="st-tags">{stayTags(s, {median, perNight: price?.per_night}).slice(0, 5).map(t => <span key={t.text} className={`st-tag ${t.tone}`}>{t.text}</span>)}</div>
       <div className="stays-card-links">
-        <button className="source-link stays-link-btn" onClick={onOpen}>看详情</button>
+        <button className="source-link stays-link-btn" onClick={() => onOpen()}>看详情</button>
+        {transit && <a className="source-link stays-link-btn" href={transit} target="_blank" rel="noreferrer"><Navigation size={12}/> 导航到房源</a>}
+        {canRoute && <button type="button" className="source-link stays-link-btn" onClick={() => onOpen(true)}><Train size={12}/> 站内路线</button>}
+        {fromStation && !canRoute && <a className="source-link stays-link-btn" href={fromStation} target="_blank" rel="noreferrer"><Train size={12}/> 地铁站步行路线</a>}
         <button className="source-link stays-link-btn" onClick={async () => setCopied(await contactHost(stayInquiry({name: s.name, checkIn, checkOut: price?.check_out ?? checkOut, guests: Math.max(2, (s.bedrooms ?? 1) * 2), station: s.station, asks: DEFAULT_STAY_ASKS}), contactUrl(s, checkIn, price?.check_out ?? checkOut)) ? '话术已复制，登录平台后粘贴发送' : '请在详情里手动复制话术')}><MessageCircle size={12}/> 联系房东</button>
         {safeUrl(price?.url) && <a className="source-link" href={safeUrl(price?.url)} target="_blank" rel="noreferrer">去 {platformLabel(s.platform)} 预订 ↗</a>}
         {price && <button className="source-link stays-link-btn" onClick={() => setShowHistory(!showHistory)}><LineChart size={12}/> 价格走势</button>}

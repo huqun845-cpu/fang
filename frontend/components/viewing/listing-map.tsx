@@ -5,6 +5,7 @@ import L from 'leaflet';
 import {useQuery} from '@tanstack/react-query';
 import {apiFetch} from '@/lib/api/client';
 import type {HomeItem} from '@/lib/homes/types';
+import type {RoutePoint} from '@/lib/stays/route';
 
 type Station = {line: string; name: string; lat: number; lon: number};
 const KL: L.LatLngTuple = [3.139, 101.6869];
@@ -26,13 +27,16 @@ export function priceShort(n?: number | null): string {
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]!));
 
 /** Every listing with coordinates as a price pin, plus rail stations, on one OpenStreetMap map. */
-export default function ListingMap({items, activeUrl, saved, onSelect, fitKey, className}: {
+export default function ListingMap({items, activeUrl, saved, onSelect, fitKey, className, routePoints, position}: {
   items: HomeItem[]; activeUrl?: string | null; saved: (item: HomeItem) => boolean;
   onSelect: (item: HomeItem) => void; fitKey: string; className?: string;
+  routePoints?: L.LatLngTuple[]; position?: RoutePoint;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const pins = useRef<L.LayerGroup | null>(null);
+  const routeLayer = useRef<L.LayerGroup | null>(null);
+  const positionLayer = useRef<L.LayerGroup | null>(null);
   const stationLayer = useRef<L.LayerGroup | null>(null);
   const select = useRef(onSelect);
   select.current = onSelect;
@@ -45,6 +49,8 @@ export default function ListingMap({items, activeUrl, saved, onSelect, fitKey, c
     L.control.zoom({position: 'bottomright'}).addTo(m);
     L.tileLayer(TILES, {maxZoom: 19, attribution: TILE_CREDIT}).addTo(m);
     pins.current = L.layerGroup().addTo(m);
+    routeLayer.current = L.layerGroup().addTo(m);
+    positionLayer.current = L.layerGroup().addTo(m);
     stationLayer.current = L.layerGroup();
     const toggle = () => {
       if (!stationLayer.current) return;
@@ -97,6 +103,25 @@ export default function ListingMap({items, activeUrl, saved, onSelect, fitKey, c
     const item = located.find(i => i.url === activeUrl);
     if (m && item && !m.getBounds().pad(-0.1).contains([item.lat!, item.lon!])) m.panTo([item.lat!, item.lon!]);
   }, [activeUrl]);
+
+  useEffect(() => {
+    const layer = routeLayer.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (!routePoints?.length) return;
+    L.polyline(routePoints, {color: '#fff', weight: 9, interactive: false}).addTo(layer);
+    const line = L.polyline(routePoints, {color: '#245dfa', weight: 5, interactive: false}).addTo(layer);
+    map.current?.fitBounds(line.getBounds().pad(0.15), {maxZoom: 17, animate: false});
+  }, [routePoints]);
+
+  useEffect(() => {
+    const layer = positionLayer.current;
+    if (!layer) return;
+    layer.clearLayers();
+    if (position) L.circleMarker([position.lat, position.lon], {
+      radius: 7, color: '#fff', weight: 2, fillColor: '#1d4ed8', fillOpacity: 1,
+    }).bindTooltip('当前位置').addTo(layer);
+  }, [position]);
 
   return <div className={`vw-leaflet ${className ?? ''}`}>
     <div ref={box} className="vw-leaflet-map"/>

@@ -1,17 +1,16 @@
 'use client';
 import {useEffect, useRef, useState} from 'react';
 import {PriceHistory, SameBuilding, StayDates} from './price-panels';
-import dynamic from 'next/dynamic';
-import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, Maximize2, Share2, MessageCircle, ShieldAlert, Navigation, Ruler, Train, X} from 'lucide-react';
+import {StayRoutePanel} from './stay-route-panel';
+import {Bath, BedDouble, ChevronLeft, ChevronRight, ClipboardCopy, ExternalLink, Heart, Maximize2, Share2, MessageCircle, ShieldAlert, Ruler, Train, X} from 'lucide-react';
 import {Badge} from '@/components/ui/primitives';
 import {safeUrl} from '@/lib/homes/types';
 import {tagLabel} from '@/lib/i18n';
-import {contactUrl, stayAsItem, stayUrl, useTranslatedTexts, type StayDetail} from '@/lib/stays/extra';
+import {contactUrl, stayUrl, useTranslatedTexts, type StayDetail} from '@/lib/stays/extra';
 import {platformLabel, type Stay} from '@/lib/stays/types';
 import {STAY_SCAM_TIPS, stayTags, totalWithTax} from '@/lib/stays/decide';
 import {CONTACT_HINT, DEFAULT_STAY_ASKS, STAY_QUESTIONS, stayInquiry, stayTitleZh, titleTags} from '@/lib/stays/zh';
 
-const ListingMap = dynamic(() => import('@/components/viewing/listing-map'), {ssr: false, loading: () => <div className="vw-map-small">地图加载中…</div>});
 const rm = (n?: number | null) => (n == null ? '—' : `RM ${Math.round(n).toLocaleString('en-MY')}`);
 
 /** Copy the message, then open the listing on its platform: the host can only be messaged there. */
@@ -23,9 +22,9 @@ export async function contactHost(text: string, url: string): Promise<boolean> {
   return copied;
 }
 
-export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose, detail, jobId, onOpenOther}: {
+export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClose, detail, jobId, onOpenOther, planRoute}: {
   stay: Stay; zh?: string; checkIn: string; checkOut: string; saved: boolean; onSave: () => void; onClose: () => void; detail?: StayDetail;
-  jobId?: string; onOpenOther?: (s: Stay) => void;
+  jobId?: string; planRoute?: boolean; onOpenOther?: (s: Stay) => void;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { closeRef.current?.focus(); }, [s.listing_id]);
@@ -89,6 +88,7 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
         {s.station ? <div className={`vw-walk ${(s.station_m ?? 9999) <= 500 ? 'near' : ''}`}><Train size={14}/> <b>步行约 {s.walk_min} 分钟</b><span>{s.station_line} {s.station} 站 · {s.station_m} 米（直线距离估算）</span></div>
           : <div className="vw-walk none"><Train size={14}/> 附近 3 公里内没有地铁站</div>}
         {(s.address || s.area) && <p className="stays-hint">位置：{s.address || s.area}</p>}
+        <StayRoutePanel key={`${s.platform}:${s.listing_id}`} stay={s} checkOut={checkOut} saved={saved} planRoute={planRoute}/>
 
         <div className="st-prices">
           {Object.values(s.prices).sort((a, b) => a.check_out.localeCompare(b.check_out)).map(p => <div key={p.check_out} className={p.check_out === price?.check_out ? 'on' : ''}>
@@ -113,11 +113,8 @@ export function StayDrawer({stay: s, zh, checkIn, checkOut, saved, onSave, onClo
 
         <div className="vw-actions wrap">
           <button type="button" className={`btn ${saved ? '' : 'btn-ghost'}`} onClick={onSave}><Heart size={13} fill={saved ? 'currentColor' : 'none'}/> {saved ? '已收藏' : '收藏'}</button>
-          <a className="btn btn-ghost" href={`https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lon}&travelmode=transit`} target="_blank" rel="noreferrer"><Navigation size={13}/> 谷歌地图导航</a>
           <button type="button" className="btn btn-ghost" onClick={share}><Share2 size={13}/> 分享这套</button>
-          <a className="btn btn-ghost" href={`https://waze.com/ul?ll=${s.lat},${s.lon}&navigate=yes`} target="_blank" rel="noreferrer"><Navigation size={13}/> Waze</a>
         </div>
-        <ListingMap items={[stayAsItem(s, checkOut)]} activeUrl={stayAsItem(s).url} saved={() => saved} onSelect={() => undefined} fitKey={stayAsItem(s).url} className="vw-map-small st-map"/>
 
         <div className="st-contact">
           <b><MessageCircle size={14}/> 问房东</b>

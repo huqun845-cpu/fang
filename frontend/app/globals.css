@@ -300,3 +300,8 @@ body:has(.vw-overlay) .st-mobilebar,body:has(.st-lightbox) .st-mobilebar{display
 [data-theme=dark] .st-cal-cell small{color:#a9b4c6}
 :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+.st-live-route{display:grid;gap:8px;margin:8px 0}
+.st-live-route .vw-actions{margin:0}
+.st-live-route select{background:var(--surface,#fff);color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+.st-live-route .st-map{height:240px}
+.st-route-summary{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0;color:var(--blue)}
