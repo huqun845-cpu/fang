@@ -1,5 +1,7 @@
 from datetime import datetime
+
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
 
 class ListingCreate(BaseModel):
     title: str = Field(min_length=2, max_length=240)

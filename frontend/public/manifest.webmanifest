@@ -1,0 +1,16 @@
+{
+  "name": "马来西亚找房助手 · 吉隆坡日租",
+  "short_name": "找房助手",
+  "description": "吉隆坡地铁周边日租：一句话找房、收藏对比、问房东",
+  "lang": "zh-CN",
+  "start_url": "/stays",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f6f8fb",
+  "theme_color": "#315efb",
+  "icons": [
+    {"src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png"},
+    {"src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png"},
+    {"src": "/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

@@ -1,0 +1,15 @@
+# Secret scanning in CI (gitleaks). Default rules, plus the fake keys and passwords the tests use.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Made-up values in backend tests"
+regexes = [
+  '''fc-1234567890abcdef''',
+  '''fc-another-key-000''',
+  '''fc-bad-key-0000000''',
+  '''123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ''',
+  '''admin-pass-123''',
+  '''s3cret-pass''',
+  '''better-pass''',
+]

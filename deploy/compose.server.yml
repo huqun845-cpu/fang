@@ -1,0 +1,61 @@
+# One server, everything behind Caddy with HTTPS. The site login is switched on from the settings page.
+# Started by deploy/install.sh; settings come from deploy/.env, which the installer writes.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: klstay
+      POSTGRES_USER: klstay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run install.sh}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U klstay -d klstay"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  api:
+    build: ..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://klstay:${POSTGRES_PASSWORD}@db:5432/klstay
+      APP_ENV: production
+    volumes: [api_data:/app/data]
+    depends_on:
+      db: {condition: service_healthy}
+  web:
+    build: ../frontend
+    restart: unless-stopped
+    environment:
+      API_BASE_URL: http://api:8000
+      VALHALLA_URL: ${VALHALLA_URL:-http://valhalla:8002}
+    depends_on: [api]
+  # Start with: docker compose --profile navigation up -d valhalla
+  valhalla:
+    profiles: [navigation]
+    image: ghcr.io/valhalla/valhalla-scripted@sha256:dc1af2bbb61dbc9b8fda66a10cd32eaa85cbf473d19506ff73c542053c479fbc
+    restart: unless-stopped
+    cpus: 4
+    mem_limit: 10g
+    environment:
+      tile_urls: https://download.geofabrik.de/asia/malaysia-singapore-brunei/malaysia-singapore-brunei-261206.osm.pbf
+      server_threads: 2
+      use_tiles_ignore_pbf: "True"
+      build_admins: "True"
+      build_time_zones: "True"
+    volumes:
+      - valhalla_data:/custom_files
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [web, api]
+volumes:
+  postgres_data:
+  api_data:
+  caddy_data:
+  valhalla_data:
